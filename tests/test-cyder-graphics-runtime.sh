@@ -6,6 +6,7 @@ VOLUME=""; SLEEPERS=()
 cleanup() {
   for pid in "${SLEEPERS[@]+"${SLEEPERS[@]}"}"; do kill "$pid" 2>/dev/null || true; done
   [[ -z "$VOLUME" ]] || hdiutil detach -force "$VOLUME" -quiet 2>/dev/null || true
+  chmod -R u+rwx "$TEMP" 2>/dev/null || true # a failed namespace fixture may leave a 000 directory
   rm -rf "$TEMP"
 }
 trap cleanup EXIT
@@ -209,6 +210,22 @@ if command -v clang >/dev/null; then
   mkdir -p "$TEMP/keg/bin"; cp "$TEMP/sleeper" "$TEMP/keg/bin/sleeper"
   "$TEMP/keg/bin/sleeper" & LAST=$!; SLEEPERS+=("$LAST"); sleep 0.3; rm -rf "$TEMP/keg"
   expect_unreadable "ad-hoc process whose install directory was removed" "$LAST" 2
+  # Ruby updater + real helper binary end to end (merged stdout/stderr, exit 10, cleared lines),
+  # against this Mac's real wineserver namespace.
+  mkdir -p "$TEMP/app/MacOS" "$TEMP/app/Resources"; cp "$TEMP/test" "$TEMP/app/MacOS/CyderSwift"
+  VERDICT="$(/usr/bin/ruby -e '
+    require ARGV[0] + "/scripts/cyder-graphics-update"
+    u = CyderGraphicsUpdate.new(resources: ARGV[1] + "/app/Resources", runtime: ARGV[1] + "/rt",
+                                engine: ARGV[1] + "/rt/Engines/wine", prefix: ARGV[1] + "/no-prefix")
+    print u.probe' "$ROOT" "$TEMP" 2>"$TEMP/ruby-probe.err")"
+  case "$VERDICT" in
+    idle) grep -q "cleared, no wineserver is live: .*pid=$LAST name=sleeper path_errno=2 image_unreadable no_live_wineserver" "$TEMP/ruby-probe.err" ||
+            { echo "FAIL: Ruby probe idle without logging the cleared process"; cat "$TEMP/ruby-probe.err"; exit 1; }
+          echo "PASS: Ruby updater reads the real helper: cleared process logged, verdict idle" ;;
+    busy) echo "SKIP: Ruby/helper end-to-end: Mac is busy with Wine" ;;
+    *) echo "SKIP: Ruby/helper end-to-end: this Mac's wineserver namespace is not provable ($VERDICT)"
+       "$TEMP/test" --namespace-state "/private/tmp/.wine-$(id -u)" ;;
+  esac
   if command -v hdiutil >/dev/null; then
     # Volume force-ejected (DMG, external or network disk): ESRCH, and csops also loses CDHash/Team.
     hdiutil create -size 8m -fs HFS+ -volname cyder-probe-test "$TEMP/vol.dmg" -quiet

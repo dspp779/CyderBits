@@ -311,8 +311,10 @@ class CyderGraphicsUpdate
     end
   end
   # Nothing to change: plan verified every artifact, including this prefix's winemetal.dll, so only
-  # leftovers are stale (a kill after commit). None is loaded by Wine, so no idle proof is needed.
-  # Never waits: a live updater (lock held) keeps its marker and files.
+  # leftovers are stale (a kill after commit). Exempt from the idle proof and the global scope,
+  # which protect files Wine loads: this removes only markers, .new-/.old- copies, staging folders
+  # and temporary links, none of which Wine loads and none of which an updater uses without
+  # holding this lock. Never waits: a live updater (lock held) keeps its marker and files.
   def clear_stale_markers
     File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
       next unless lock.flock(File::LOCK_EX | File::LOCK_NB)

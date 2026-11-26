@@ -147,10 +147,12 @@ enum CyderGraphicsRuntime {
         }
         return evidence.isEmpty ? (.idle, []) : (.unknown, Array(evidence.prefix(8)))
     }
-    /// Every Wine client needs a live wineserver, and every wineserver of this user has a
-    /// directory under /private/tmp/.wine-UID (engine server/request.c). No live server in any
-    /// of them proves that no Wine process of any engine or prefix is running. Directories left
-    /// by a crash or power loss have no lock holder and a refused socket, so they count as empty.
+    /// Every wineserver of this user has a directory under /private/tmp/.wine-UID (engine
+    /// server/request.c). With no live server in any of them, no Wine process can start or make a
+    /// server call; a client whose server died terminates on its next request. A thread of such an
+    /// orphan may still run briefly, which is safe here because the updater replaces files by
+    /// rename and never rewrites a loaded file in place. Directories left by a crash or power loss
+    /// have no lock holder and a refused socket, so they count as empty.
     static func wineServersState(root: String = "/private/tmp/.wine-\(getuid())") -> (state: State, reason: String) {
         var info = stat()
         if lstat(root, &info) != 0 { return errno == ENOENT ? (.idle, "") : (.unknown, "namespace_root_unreadable") }
