@@ -42,6 +42,20 @@ DispatchQueue.global().async {
     samples = [[], [entry("/other/wine")]]
     check(G.probe(engines: engine, read: { samples.removeFirst() }, pause: {}) == .busy)
     print("PASS: busy, incomplete inventory, foreign UID, zombie and race evidence")
+    var unreadable = G.Entry(pid: 41, uid: uid, image: nil, gone: false); unreadable.name = "bin"; unreadable.pathError = ESRCH
+    var noInfo = G.Entry(pid: 42, uid: uid, image: nil, gone: false); noInfo.name = "x"; noInfo.infoError = EPERM
+    check(G.evaluate(nil, engines: engine) == (.unknown, ["inventory_unavailable"]))
+    check(G.evaluate([unreadable, noInfo], engines: engine) ==
+          (.unknown, ["pid=41 name=bin path_errno=3 image_unreadable", "pid=42 name=x info_errno=1 image_unreadable"]))
+    check(G.evaluate([unreadable, entry("/other/wine")], engines: engine) == (.busy, []))
+    check(G.evaluate([entry("/Applications/Browser")], engines: engine) == (.idle, []))
+    check(G.evaluate(Array(repeating: unreadable, count: 20), engines: engine).evidence.count == 8)
+    var foreignPrefix = unreadable; foreignPrefix.signedOtherPublisherWithMissingImage = true
+    check(G.evaluate([foreignPrefix], engines: engine).evidence == ["pid=41 name=bin path_errno=3 target_prefix_unknown"])
+    let odd: [UInt8] = Array("a/b\"c d".utf8) + [0, 65]
+    check(odd.withUnsafeBytes { G.evidenceName($0) } == "a_b_c_d")
+    check([UInt8](repeating: 0, count: 4).withUnsafeBytes { G.evidenceName($0) } == "?")
+    print("PASS: unknown names each blocking PID with kernel short name and errno only, bounded to 8 lines")
     let birth = G.Identity(pid: 123, uid: uid, seconds: 100, micros: 200)
     let foreign = G.CodeIdentity(flags: 1, team: "ABCDEFGHIJ", cdHash: [UInt8](repeating: 7, count: 20))
     func excludes(_ error: Int32 = ENOENT, code: G.CodeIdentity? = foreign, after: G.Identity? = birth) -> Bool {
@@ -107,6 +121,31 @@ abort 'global scope missing' unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '
 puts 'PASS: standalone update executes inside native global barrier'
 RUBY
 "$TEMP/test" --graphics-update-guard "$TEMP/owners" "$TEMP/resources" "$TEMP/runtime" "$TEMP/runtime/Engines/wine" "$TEMP/prefix"
+
+# Real kernel: a live process whose image sits on a force-ejected volume has no resolvable path.
+# Other processes on this Mac may also block the probe, so assert only on the evidence for ours.
+if command -v hdiutil >/dev/null && command -v clang >/dev/null; then
+  printf '#include <unistd.h>\nint main(void){sleep(30);return 0;}\n' >"$TEMP/sleeper.c"
+  clang -o "$TEMP/sleeper" "$TEMP/sleeper.c"
+  hdiutil create -size 8m -fs HFS+ -volname cyder-probe-test "$TEMP/vol.dmg" -quiet
+  VOLUME="$(hdiutil attach "$TEMP/vol.dmg" -nobrowse -mountrandom "$TEMP" 2>/dev/null | awk -F'\t' 'NF>2 && $NF ~ /^\// {print $NF}')"
+  if [[ -n "$VOLUME" ]]; then
+    cp "$TEMP/sleeper" "$VOLUME/sleeper"
+    "$VOLUME/sleeper" & SLEEPER=$!
+    sleep 0.3
+    hdiutil detach -force "$VOLUME" -quiet
+    set +e; OUTPUT="$("$TEMP/test" --graphics-runtime-state "$TEMP/no-engines")"; STATUS=$?; set -e
+    kill "$SLEEPER" 2>/dev/null || true; wait "$SLEEPER" 2>/dev/null || true
+    [[ "$STATUS" == 75 ]] || { echo "FAIL: ejected-image process gave status $STATUS"; exit 1; }
+    grep -qx "cyder-graphics-v1 unknown pid=$SLEEPER name=sleeper path_errno=3 image_unreadable" <<<"$OUTPUT" ||
+      { echo "FAIL: missing ESRCH evidence for $SLEEPER"; echo "$OUTPUT"; exit 1; }
+    echo "PASS: ad-hoc process on a force-ejected volume stays unknown and is named with path errno 3 (ESRCH)"
+  else
+    echo "SKIP: could not attach a disk image for the ejected-volume check"
+  fi
+else
+  echo "SKIP: hdiutil/clang unavailable for the ejected-volume check"
+fi
 
 /usr/bin/python3 - "$TEMP/test" "$TEMP" <<'PYGUARD'
 import fcntl,os,pathlib,subprocess,sys

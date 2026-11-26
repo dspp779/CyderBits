@@ -8,7 +8,10 @@ require 'pathname'
 
 class CyderGraphicsUpdate
   C = CyderIntegrity
-  class Deferred < StandardError; end
+  class Deferred < StandardError
+    attr_reader :evidence
+    def initialize(reason, evidence = nil); super(reason); @evidence = evidence; end
+  end
   RECEIPT = '.cyder-dxmt-install.json'.freeze
   def initialize(resources:, runtime:, engine:, prefix:, manifest: nil, probe: nil, extract: nil, fault: nil)
     @resources, @runtime, @engine, @prefix = [resources, runtime, engine, prefix].map { |p| canonical(p) }
@@ -43,7 +46,7 @@ class CyderGraphicsUpdate
     end
     missing.each { |directory| Dir.mkdir(directory); created << directory }
   end
-  def deferred(reason); raise Deferred, reason; end
+  def deferred(reason, evidence = nil); raise Deferred.new(reason, evidence); end
   def manifest
     return @manifest_input if @manifest_input # explicit unit-test seam, never a CLI option
     C.bundle_trust(@resources, @deadline)
@@ -66,11 +69,21 @@ class CyderGraphicsUpdate
                                File.join(@engine, 'bin/wineserver')], @deadline)
     return :idle if status == 10 && text.strip == 'cyder-graphics-v1 idle'
     return :busy if status == 0 && text.strip == 'cyder-graphics-v1 busy'
+    @probe_evidence = self.class.unknown_evidence(text)
     :unknown
   end
+  # Helper lines name only PID, kernel short name and errno; keep a bounded, printable copy for the log.
+  def self.unknown_evidence(text)
+    lines = text.to_s.b.lines.map(&:strip).select { |line| line.start_with?('cyder-graphics-v1 unknown ') }
+    lines = lines.first(8).map { |line| line.delete_prefix('cyder-graphics-v1 unknown ').gsub(/[^A-Za-z0-9 =._-]/, '_')[0, 120] }
+    lines.empty? ? nil : lines.join('; ')
+  end
   def idle!
+    @probe_evidence = nil
     state = probe
-    deferred(state == :busy ? 'windows_busy_retry_when_idle' : 'process_inventory_unknown') unless state == :idle
+    return if state == :idle
+    deferred('windows_busy_retry_when_idle') if state == :busy
+    deferred('process_inventory_unknown', @probe_evidence)
   end
   def regular_bytes(path)
     C.read_small(path, 64 * 1024 * 1024)
@@ -215,7 +228,9 @@ class CyderGraphicsUpdate
       transaction(root, key, display, materialize, engine_link, engine_target, engine_changed, prefix_changes)
     end
   rescue Deferred => e
-    {'status' => 'deferred', 'reason' => e.message}
+    result = {'status' => 'deferred', 'reason' => e.message}
+    result['evidence'] = e.evidence if e.evidence
+    result
   rescue C::Unknown => e
     reasons = %w[publisher_unverified system_signature_verifier_unavailable]
     reason = reasons.include?(e.message) ? e.message : 'verification_or_io_unknown'

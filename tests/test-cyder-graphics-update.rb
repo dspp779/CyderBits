@@ -73,6 +73,25 @@ class GraphicsUpdateTest < Minitest::Test
     end
     assert_settings
   end
+  def test_unknown_probe_reports_bounded_helper_evidence_without_mutation
+    text = "cyder-graphics-v1 unknown pid=41 name=bin path_errno=3 image_unreadable\nnoise /Users/me/secret\n" +
+      "cyder-graphics-v1 unknown pid=42 name=a/b\"c info_errno=1 image_unreadable\n"
+    assert_equal 'pid=41 name=bin path_errno=3 image_unreadable; pid=42 name=a_b_c info_errno=1 image_unreadable',
+      CyderGraphicsUpdate.unknown_evidence(text)
+    assert_nil CyderGraphicsUpdate.unknown_evidence("cyder-graphics-v1 idle\n")
+    assert_equal 8, CyderGraphicsUpdate.unknown_evidence("cyder-graphics-v1 unknown pid=1\n" * 20).split('; ').size
+    apply; old = current; configure('B'); before = snapshot
+    update = updater
+    update.instance_variable_set(:@probe_input, nil)
+    update.define_singleton_method(:probe) { @probe_evidence = 'pid=41 name=bin path_errno=3 image_unreadable'; :unknown }
+    result = update.apply
+    assert_equal ['deferred', 'process_inventory_unknown', 'pid=41 name=bin path_errno=3 image_unreadable'],
+      result.values_at('status', 'reason', 'evidence')
+    assert result.values.all?(String), 'Swift failureSummary parses deferred lines as [String: String]'
+    assert_equal old, current; assert_equal before, snapshot
+    update.define_singleton_method(:probe) { :busy }
+    refute update.apply.key?('evidence'), 'evidence from an earlier probe must not leak into a later result'
+  end
   def test_installed_verification_unknown_never_writes
     apply; before=snapshot; update=updater
     update.stub(:scan, {'status'=>'unknown'}) { assert_equal 'installed_verification_unknown', update.apply['reason'] }
