@@ -2100,6 +2100,10 @@ cyder_move_to_trash() {
 # (installed programs, saves, registry, components) goes to the Trash.
 cyder_rebuild_shared_prefix() {
   local wine_bin="$1" engine_root="$2"
+  # Lets the DXMT updater retire and reinstall a graphics runtime it cannot update in place
+  # (cyder-graphics-update.rb REBUILDABLE). Function-local: normal launches never rebuild.
+  local CYDER_GRAPHICS_REBUILD=1
+  export CYDER_GRAPHICS_REBUILD
   cyder_has_running_prefix "$CYDER_SHARED_PREFIX" && {
     echo "Cannot rebuild prefix while a Wine process is running." >&2
     return 2
@@ -2139,6 +2143,10 @@ cyder_rebuild_shared_prefix() {
 # programs, saves and registry data are kept.
 cyder_repair_shared_prefix() {
   local wine_bin="$1" engine_root="$2"
+  # Lets the DXMT updater retire and reinstall a graphics runtime it cannot update in place
+  # (cyder-graphics-update.rb REBUILDABLE). Function-local: normal launches never rebuild.
+  local CYDER_GRAPHICS_REBUILD=1
+  export CYDER_GRAPHICS_REBUILD
   cyder_has_running_prefix "$CYDER_SHARED_PREFIX" && {
     echo "Cannot repair prefix while a Wine process is running." >&2
     return 2

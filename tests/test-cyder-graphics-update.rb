@@ -37,7 +37,7 @@ class GraphicsUpdateTest < Minitest::Test
   def snapshot
     Dir.glob(@runtime + '/**/*', File::FNM_DOTMATCH).sort.map do |p|
       next if ['.', '..'].include?(File.basename(p))
-      s=File.lstat(p); [p, s.mode, s.mtime, s.ctime, s.symlink? ? File.readlink(p) : s.file? ? Digest::SHA256.file(p).hexdigest : nil]
+      s=File.lstat(p); [p, s.mode, s.mtime, s.ctime, s.symlink? ? File.readlink(p) : s.file? ? (File.readable?(p) ? Digest::SHA256.file(p).hexdigest : 'unreadable') : nil]
     end.compact
   end
   def assert_settings; assert_equal 'settings remain unchanged', File.read(File.join(@prefix, 'user.reg')); end
@@ -257,6 +257,86 @@ class GraphicsUpdateTest < Minitest::Test
     File.write(File.join(root, CyderGraphicsUpdate::RECEIPT), '[1]')
     assert_nil updater.active_version(root)
     assert_equal 'ok', apply['status']; refute_equal root, current
+  end
+  def retired_sets; Dir.glob(File.join(@runtime,'graphics/.dxmt-retired-*')); end
+  def fresh_reference
+    Dir.mktmpdir do |clean|
+      saved = [@temp, @runtime, @engine, @prefix, @resources]
+      FileUtils.cp_r(@temp + '/.', clean); FileUtils.rm_rf(File.join(clean,'runtime/graphics'))
+      FileUtils.rm_f(Dir.glob(File.join(clean,'prefix/drive_c/windows/*/winemetal.dll*')))
+      FileUtils.rm_rf(File.join(clean,'runtime/Engines/wine/lib/dxmt'))
+      @temp = clean; @runtime = File.join(clean,'runtime'); @engine = File.join(@runtime,'Engines/wine')
+      @prefix = File.join(clean,'prefix'); @resources = File.join(clean,'resources')
+      assert_equal 'ok', apply['status']; installed_state
+    ensure
+      @temp, @runtime, @engine, @prefix, @resources = saved
+    end
+  end
+  BREAKERS = {
+    'installed_version_newer' => ->(t) { r = File.join(t.current, CyderGraphicsUpdate::RECEIPT); v = JSON.parse(File.read(r)); v['displayVersion'] = '0.81'; File.write(r, JSON.generate(v)) },
+    'current_link_outside_managed_runtime' => ->(t) { l = File.join(t.runtime_dir,'graphics/current-dxmt'); File.unlink(l); File.symlink(t.temp_dir, l) },
+    'current_link_type_unknown' => ->(t) { l = File.join(t.runtime_dir,'graphics/current-dxmt'); File.unlink(l); Dir.mkdir(l) },
+    'linked_install_directory' => ->(t) { b = File.join(t.runtime_dir,'graphics/dxmt'); FileUtils.mv(b, b + '-real'); File.symlink(b + '-real', b) },
+    'prefix_file_type_unknown' => ->(t) { d = File.join(t.prefix_dir,'drive_c/windows/system32/winemetal.dll'); File.unlink(d); Dir.mkdir(d) },
+    'installed_verification_unknown' => ->(t) { File.chmod(0, File.join(t.current,'x86_64-unix/winemetal.so')) },
+  }
+  def runtime_dir; @runtime; end
+  def temp_dir; @temp; end
+  def prefix_dir; @prefix; end
+  def test_repair_rebuilds_each_local_install_fault_and_normal_apply_never_does
+    apply; reference = fresh_reference
+    base = Dir.mktmpdir('cyder-rebuild-'); FileUtils.cp_r(@temp + '/.', base)
+    BREAKERS.each do |reason, breaker|
+      FileUtils.chmod_R('u+rwx', @temp); FileUtils.rm_rf(Dir.glob(@temp + '/*')); FileUtils.cp_r(base + '/.', @temp)
+      breaker.call(self)
+      before = snapshot
+      assert_equal reason, apply['reason'], "#{reason}: setup did not produce it"
+      assert_equal before, snapshot, "#{reason}: a normal apply must not rebuild"
+      result = updater.repair
+      assert_equal ['ok', true, reason], result.values_at('status', 'rebuilt', 'previousReason'), reason
+      assert_equal reference, installed_state, "#{reason}: rebuilt state differs from a fresh install"
+      assert_equal 1, retired_sets.size, "#{reason}: old install must be kept aside"
+      assert_equal 'ok', apply['status']; assert_settings
+    end
+  ensure
+    FileUtils.chmod_R('u+rwx', base) if base; FileUtils.rm_rf(base) if base
+  end
+  def test_repair_keeps_only_the_newest_retired_set
+    apply; 2.times { BREAKERS['current_link_type_unknown'].call(self); assert_equal true, updater.repair['rebuilt'] }
+    assert_equal 1, retired_sets.size
+  end
+  def test_repair_never_rebuilds_for_process_scope_or_bundle_reasons
+    apply; BREAKERS['current_link_type_unknown'].call(self); before = snapshot
+    assert_equal 'windows_busy_retry_when_idle', updater(probe: -> { :busy }).repair['reason']
+    assert_equal 'process_inventory_unknown', updater(probe: -> { :unknown }).repair['reason']
+    assert_equal before, snapshot
+    apply_ok = apply; assert_equal 'current_link_type_unknown', apply_ok['reason']
+    configure('B')
+    bad = ->(_, target) { FileUtils.cp_r(@payload, File.join(target,'dxmt')); File.write(File.join(target,'dxmt/x86_64-unix/winemetal.so'),'corrupt') }
+    # A rebuild whose fresh install fails puts every retired item back.
+    result = updater(extract: bad).repair
+    assert_equal [true, 'current_link_type_unknown'], result.values_at('rebuildRolledBack', 'previousReason')
+    assert_equal 'candidate_verification_failed', result['reason']
+    assert File.directory?(File.join(@runtime,'graphics/current-dxmt')) && !File.symlink?(File.join(@runtime,'graphics/current-dxmt'))
+    assert_equal '64 A', bytes; assert_settings
+    assert_equal 'ok', updater.repair['status']; assert_equal '64 B', bytes
+  end
+  def test_repair_busy_after_first_apply_moves_nothing
+    apply; BREAKERS['current_link_type_unknown'].call(self); before = snapshot
+    states = [:busy] # the first apply defers before probing; repair's own idle check sees busy
+    assert_equal 'windows_busy_retry_when_idle', updater(probe: -> { states.shift || :busy }).repair['reason']
+    assert_equal before, snapshot
+  end
+  def test_kill_while_retiring_then_normal_apply_recovers
+    apply; reference = fresh_reference
+    [0, 1, 2].each do |after|
+      BREAKERS['prefix_file_type_unknown'].call(self) unless File.directory?(File.join(@prefix,'drive_c/windows/system32/winemetal.dll'))
+      pid = fork { $stderr.reopen(File::NULL); n = after; updater(fault: ->(p) { exit!(9) if p == :rebuild_retire && (n -= 1) < 0 }).repair; exit!(0) }
+      Process.wait(pid); assert_equal 9, $?.exitstatus, "kill point #{after} not reached"
+      result = updater.repair
+      assert_equal 'ok', result['status'], "after kill #{after}: #{result}"
+      assert_equal reference, installed_state, "after kill #{after}"
+    end
   end
   def test_probe_accepts_cleared_lines_only_before_idle
     update = updater; update.instance_variable_set(:@probe_input, nil)

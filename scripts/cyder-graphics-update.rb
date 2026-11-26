@@ -239,6 +239,71 @@ class CyderGraphicsUpdate
     {'status' => 'deferred', 'reason' => 'verification_or_io_unknown'}
   end
   def lock_path; File.join(@runtime, 'graphics/.dxmt-update.lock'); end
+  # Deferrals caused by the local install, which moving it aside and installing again from the
+  # bundle can fix. Process evidence, scope, publisher trust, bundle content and linked engine or
+  # prefix folders are never rebuilt: a fresh install would fail the same way or touch user data.
+  REBUILDABLE = %w[installed_version_newer installed_verification_unknown current_link_type_unknown
+                   current_link_outside_managed_runtime unexpected_graphics_link_type linked_install_directory
+                   prefix_file_type_unknown verification_or_io_unknown].freeze
+  # Repair only (CYDER_GRAPHICS_REBUILD=1): when apply defers for a REBUILDABLE reason, retire the
+  # DXMT state by rename (kept, never deleted, so running copies and evidence survive), then
+  # apply again. If that fresh apply does not succeed, the retired items are put back.
+  def repair
+    first = apply
+    return first unless first['status'] == 'deferred' && REBUILDABLE.include?(first['reason'])
+    graphics = File.join(@runtime, 'graphics')
+    return first if File.symlink?(graphics) || !File.directory?(graphics) # shared with DXVK: not ours
+    deferred('global_scope_required') unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
+    moves = []
+    File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
+      deferred('another_graphics_update') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      idle!
+      # Keep only the newest retired set: the one this run creates.
+      Dir.children(graphics).grep(/\A\.dxmt-retired-/).each { |name| FileUtils.remove_entry_secure(File.join(graphics, name)) }
+      retired = File.join(graphics, '.dxmt-retired-' + SecureRandom.hex(8))
+      Dir.mkdir(retired, 0700)
+      items = ['current-dxmt', 'dxmt', *MARKERS].map { |name| [File.join(graphics, name), File.join(retired, name)] }
+      link = File.join(@engine, 'lib/dxmt')
+      items << [link, link + '.retired-' + SecureRandom.hex(8)] if File.directory?(File.join(@engine, 'lib')) && !File.symlink?(File.join(@engine, 'lib'))
+      prefix_dirs.each do |directory|
+        destination = File.join(directory, 'winemetal.dll')
+        # Only an entry the updater cannot replace (a link or folder); a regular file is re-verified.
+        next unless File.symlink?(destination) || (File.exist?(destination) && !File.file?(destination))
+        items << [destination, destination + '.retired-' + SecureRandom.hex(8)]
+      end
+      items.each do |from, to|
+        next unless File.exist?(from) || File.symlink?(from)
+        fault(:rebuild_retire)
+        File.rename(from, to); moves << [from, to]
+      end
+    end
+    second = apply
+    return second.merge('rebuilt' => true, 'previousReason' => first['reason']) if second['status'] == 'ok'
+    restore_retired(moves)
+    second.merge('rebuildRolledBack' => true, 'previousReason' => first['reason'])
+  rescue Deferred => e
+    restore_retired(moves) if moves && !moves.empty?
+    {'status' => 'deferred', 'reason' => e.message, 'previousReason' => first && first['reason']}.compact
+  rescue StandardError
+    restore_retired(moves) if moves && !moves.empty?
+    {'status' => 'deferred', 'reason' => 'verification_or_io_unknown', 'previousReason' => first && first['reason']}.compact
+  end
+  # Put retired items back where the failed fresh apply left the place free (absent or an empty
+  # folder it created). Anything else there is newer and stays; the retired copy is kept.
+  def restore_retired(moves)
+    File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
+      return unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      moves.reverse_each do |from, to|
+        next unless File.exist?(to) || File.symlink?(to)
+        if File.directory?(from) && !File.symlink?(from) && Dir.empty?(from)
+          Dir.rmdir(from)
+        end
+        File.rename(to, from) unless File.exist?(from) || File.symlink?(from)
+      end
+    end
+  rescue SystemCallError
+    nil # the retired copies stay in place for the next repair
+  end
   # Read-only: what this run must change. No mutation if the current scan is unknown.
   def plan(key, display)
     selector = File.symlink?(@current) ? File.readlink(@current) : nil
@@ -436,7 +501,9 @@ if __FILE__ == $PROGRAM_NAME
     args = {}; action = ARGV.shift
     OptionParser.new { |p| %w[resources runtime engine prefix].each { |k| p.on("--#{k} PATH") { |v| args[k.to_sym] = v } } }.parse!
     raise 'invalid action' unless action == 'apply' && ARGV.empty? && args.length == 4
-    result = CyderGraphicsUpdate.new(**args).apply
+    update = CyderGraphicsUpdate.new(**args)
+    # Set only by Repair (cyder_repair_shared_prefix); a normal launch never rebuilds.
+    result = ENV['CYDER_GRAPHICS_REBUILD'] == '1' ? update.repair : update.apply
     puts JSON.generate(result)
     exit(result['status'] == 'ok' ? 0 : 75)
   rescue StandardError
