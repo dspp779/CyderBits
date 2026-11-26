@@ -147,6 +147,32 @@ enum CyderGraphicsRuntime {
         }
         return evidence.isEmpty ? (.idle, []) : (.unknown, Array(evidence.prefix(8)))
     }
+    /// Every Wine client needs a live wineserver, and every wineserver of this user has a
+    /// directory under /private/tmp/.wine-UID (engine server/request.c). No live server in any
+    /// of them proves that no Wine process of any engine or prefix is running. Directories left
+    /// by a crash or power loss have no lock holder and a refused socket, so they count as empty.
+    static func wineServersState(root: String = "/private/tmp/.wine-\(getuid())") -> (state: State, reason: String) {
+        var info = stat()
+        if lstat(root, &info) != 0 { return errno == ENOENT ? (.idle, "") : (.unknown, "namespace_root_unreadable") }
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return (.unknown, "namespace_root_invalid") }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return (.unknown, "namespace_root_unreadable") }
+        for name in names.sorted() where name.hasPrefix("server-") {
+            let directory = root + "/" + name
+            if lstat(directory, &info) != 0 {
+                if errno == ENOENT { continue } // removed while listing
+                return (.unknown, "namespace_unreadable")
+            }
+            guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+                return (.unknown, "namespace_invalid")
+            }
+            switch CyderEnvironmentProbe.serverLiveness(directory: directory) {
+            case .alive: return (.busy, "wineserver_alive")
+            case .empty: continue
+            case .unknown(let reason): return (.unknown, "namespace_" + reason.replacingOccurrences(of: "-", with: "_"))
+            }
+        }
+        return (.idle, "")
+    }
     static func prefixState(prefix: String?, server: String?) -> State {
         guard let prefix, prefix.hasPrefix("/"), let server, server.hasPrefix("/") else { return .unknown }
         var info = stat()
@@ -160,16 +186,31 @@ enum CyderGraphicsRuntime {
     }
     static func probe(engines: String, prefix: String? = nil, server: String? = nil,
                       read: () -> [Entry]? = inventory, pause: () -> Void = { usleep(50_000) },
-                      readPrefix: (String?, String?) -> State = prefixState) -> State {
-        probeWithEvidence(engines: engines, prefix: prefix, server: server, read: read, pause: pause, readPrefix: readPrefix).state
+                      readPrefix: (String?, String?) -> State = prefixState,
+                      readServers: () -> (state: State, reason: String) = { wineServersState() }) -> State {
+        probeWithEvidence(engines: engines, prefix: prefix, server: server, read: read, pause: pause,
+                          readPrefix: readPrefix, readServers: readServers).state
     }
+    /// For `.idle`, evidence lists processes cleared by the wineserver proof; for `.unknown`, what blocked.
     static func probeWithEvidence(engines: String, prefix: String? = nil, server: String? = nil,
                                   read: () -> [Entry]? = inventory, pause: () -> Void = { usleep(50_000) },
-                                  readPrefix: (String?, String?) -> State = prefixState) -> (state: State, evidence: [String]) {
+                                  readPrefix: (String?, String?) -> State = prefixState,
+                                  readServers: () -> (state: State, reason: String) = { wineServersState() })
+        -> (state: State, evidence: [String]) {
         func sample() -> (state: State, evidence: [String]) {
             let entries = read()
             let needsPrefix = entries?.contains { $0.signedOtherPublisherWithMissingImage && !$0.gone && $0.uid == getuid() } == true
-            return evaluate(entries, engines: engines, targetPrefix: needsPrefix ? readPrefix(prefix, server) : .unknown)
+            let result = evaluate(entries, engines: engines, targetPrefix: needsPrefix ? readPrefix(prefix, server) : .unknown)
+            // Only per-process gaps (image or info unreadable: deleted folder, ejected volume, a process
+            // exiting mid-read) may be cleared, and only by a positive no-wineserver proof. A failed or
+            // truncated inventory is never cleared: it could hide a process that names itself wine.
+            guard result.state == .unknown, entries != nil else { return result }
+            let servers = readServers()
+            switch servers.state {
+            case .idle: return (.idle, result.evidence.map { $0 + " no_live_wineserver" })
+            case .busy: return (.busy, [])
+            case .unknown: return (.unknown, result.evidence + ["namespace " + servers.reason])
+            }
         }
         let first = sample()
         guard first.state == .idle else { return first }
@@ -182,7 +223,9 @@ enum CyderGraphicsRuntime {
             let result = probeWithEvidence(engines: arguments[2], prefix: arguments.count == 5 ? arguments[3] : nil,
                                            server: arguments.count == 5 ? arguments[4] : nil)
             switch result.state {
-            case .idle: print("cyder-graphics-v1 idle"); return 10
+            case .idle:
+                for line in result.evidence { print("cyder-graphics-v1 cleared " + line) }
+                print("cyder-graphics-v1 idle"); return 10
             case .busy: print("cyder-graphics-v1 busy"); return 0
             case .unknown:
                 // Evidence for the log only: PID, kernel short name, errno. Never argv, env or paths.

@@ -13,6 +13,11 @@ class CyderGraphicsUpdate
     def initialize(reason, evidence = nil); super(reason); @evidence = evidence; end
   end
   RECEIPT = '.cyder-dxmt-install.json'.freeze
+  # Written before the first visible change; removed after a commit or a complete rollback.
+  MARKERS = %w[.dxmt-update-in-progress .dxmt-update-uncertain].freeze
+  VERSION = /\A\d+(?:\.\d+)*\z/
+  PREFIX_DIRS = %w[drive_c/windows/system32 drive_c/windows/syswow64].freeze
+  def fault(phase); @fault.call(phase) if @fault; end
   def initialize(resources:, runtime:, engine:, prefix:, manifest: nil, probe: nil, extract: nil, fault: nil)
     @resources, @runtime, @engine, @prefix = [resources, runtime, engine, prefix].map { |p| canonical(p) }
     @manifest_input, @probe_input, @extract_input, @fault = manifest, probe, extract, fault
@@ -67,15 +72,23 @@ class CyderGraphicsUpdate
     helper = File.join(File.dirname(@resources), 'MacOS', 'CyderSwift')
     _, text, status = C.command([helper, '--graphics-runtime-state', File.dirname(@engine), @prefix,
                                File.join(@engine, 'bin/wineserver')], @deadline)
-    return :idle if status == 10 && text.strip == 'cyder-graphics-v1 idle'
+    lines = text.to_s.b.lines.map(&:strip).reject(&:empty?)
+    if status == 10 && lines.last == 'cyder-graphics-v1 idle' &&
+       lines[0...-1].all? { |line| line.start_with?('cyder-graphics-v1 cleared ') }
+      cleared = self.class.helper_evidence(lines[0...-1].join("\n"), 'cleared')
+      $stderr.puts("graphics probe: idle; unreadable processes cleared, no wineserver is live: #{cleared}") if cleared
+      return :idle
+    end
     return :busy if status == 0 && text.strip == 'cyder-graphics-v1 busy'
     @probe_evidence = self.class.unknown_evidence(text)
     :unknown
   end
   # Helper lines name only PID, kernel short name and errno; keep a bounded, printable copy for the log.
-  def self.unknown_evidence(text)
-    lines = text.to_s.b.lines.map(&:strip).select { |line| line.start_with?('cyder-graphics-v1 unknown ') }
-    lines = lines.first(8).map { |line| line.delete_prefix('cyder-graphics-v1 unknown ').gsub(/[^A-Za-z0-9 =._-]/, '_')[0, 120] }
+  def self.unknown_evidence(text); helper_evidence(text, 'unknown'); end
+  def self.helper_evidence(text, kind)
+    tag = "cyder-graphics-v1 #{kind} "
+    lines = text.to_s.b.lines.map(&:strip).select { |line| line.start_with?(tag) }
+    lines = lines.first(9).map { |line| line.delete_prefix(tag).gsub(/[^A-Za-z0-9 =._-]/, '_')[0, 120] }
     lines.empty? ? nil : lines.join('; ')
   end
   def idle!
@@ -104,16 +117,24 @@ class CyderGraphicsUpdate
     deferred('current_link_outside_managed_runtime') unless target.start_with?(@base + '/') && File.realpath(@base) == @base
     target
   end
-  def active_version(root)
-    receipt = File.join(root, RECEIPT)
-    if File.exist?(receipt)
-      return JSON.parse(C.read_small(receipt)).fetch('displayVersion')
-    end
-    marker = File.join(root, '.cyder-graphics-version')
-    return C.read_small(marker).strip[/\A\d+(?:\.\d+)*/] if File.file?(marker)
-    version = File.join(root, 'version')
-    return C.read_small(version)[/\b(?:v)?(\d+(?:\.\d+)+)/, 1] if File.file?(version)
+  # nil when missing, torn (power loss before the data reached disk) or not an object.
+  def read_receipt(root)
+    path = File.join(root, RECEIPT)
+    return nil unless File.file?(path) && !File.symlink?(path)
+    value = JSON.parse(C.read_small(path))
+    value.is_a?(Hash) ? value : nil
+  rescue JSON::ParserError, EncodingError
     nil
+  end
+  # A torn receipt falls through to the older version records; nil only when none is readable.
+  def active_version(root)
+    receipt = read_receipt(root)
+    candidates = [receipt && receipt['displayVersion']]
+    marker = File.join(root, '.cyder-graphics-version')
+    candidates << C.read_small(marker).b.strip[/\A\d+(?:\.\d+)*/] if File.file?(marker) && !File.symlink?(marker)
+    version = File.join(root, 'version')
+    candidates << C.read_small(version).b[/\b(?:v)?(\d+(?:\.\d+)+)/, 1] if File.file?(version) && !File.symlink?(version)
+    candidates.find { |value| value.is_a?(String) && value.match?(VERSION) }
   end
   def extract(archive, staging)
     return @extract_input.call(archive, staging) if @extract_input
@@ -181,20 +202,57 @@ class CyderGraphicsUpdate
     lib = File.join(@engine, 'lib')
     deferred('linked_engine_directory') if File.symlink?(lib) || (File.exist?(lib) && !File.directory?(lib))
 
-    deferred('unresolved_previous_update') if %w[.dxmt-update-uncertain .dxmt-update-in-progress].any? { |name| File.exist?(File.join(@runtime, 'graphics', name)) }
-    # No mutation if the current scan or process evidence is unknown.
+    # A marker means an earlier updater stopped before its own cleanup (kill, crash, power loss) or
+    # could not finish its rollback. It is stale only while the update lock is free, and it never
+    # blocks by itself: every artifact is re-verified by plan, so recovery is "clean up, re-plan".
+    unfinished = MARKERS.any? { |name| path = File.join(@runtime, 'graphics', name); File.exist?(path) || File.symlink?(path) }
+    work = plan(key, display)
+    unless work[:changes]
+      clear_stale_markers if unfinished # nothing to change: never waits for idle
+      return {'status' => 'ok', 'changed' => false, 'version' => display, 'installKey' => key}
+    end
+    idle!
+    # A prefix-scoped executor cannot mutate shared graphics. Retry under the global barrier.
+    deferred('global_scope_required') unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
+    FileUtils.mkdir_p(@base)
+    deferred('linked_install_directory') unless File.realpath(@base) == @base
+    File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
+      deferred('another_graphics_update') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      idle!
+      deferred('selector_changed_retry') unless (File.symlink?(@current) ? File.readlink(@current) : nil) == work[:selector]
+      # Lock held and idle proven: whatever an earlier updater left behind is ours to repair.
+      recover_leftovers
+      work = plan(key, display)
+      return {'status' => 'ok', 'changed' => false, 'version' => display, 'installKey' => key} unless work[:changes]
+      transaction(work[:root], key, display, work[:materialize], work[:engine_link], work[:engine_target],
+                  work[:engine_changed], work[:prefix_changes])
+    end
+  rescue Deferred => e
+    result = {'status' => 'deferred', 'reason' => e.message}
+    result['evidence'] = e.evidence if e.evidence
+    result
+  rescue C::Unknown => e
+    reasons = %w[publisher_unverified system_signature_verifier_unavailable]
+    reason = reasons.include?(e.message) ? e.message : 'verification_or_io_unknown'
+    {'status' => 'deferred', 'reason' => reason}
+  rescue StandardError
+    {'status' => 'deferred', 'reason' => 'verification_or_io_unknown'}
+  end
+  def lock_path; File.join(@runtime, 'graphics/.dxmt-update.lock'); end
+  # Read-only: what this run must change. No mutation if the current scan is unknown.
+  def plan(key, display)
     selector = File.symlink?(@current) ? File.readlink(@current) : nil
     active = current_root
     active_scan = active ? scan(active) : {'status' => 'missing'}
     deferred('installed_verification_unknown') if active_scan['status'] == 'unknown'
     if active
+      # Only a readable newer version is kept (no downgrade). Metadata torn by power loss or not
+      # recognised is replaced rather than blocking forever; a newer Cyder upgrades it again.
       version = active_version(active)
-      deferred('installed_version_unknown') unless version && version.match(/\A\d+(?:\.\d+)*\z/)
-      deferred('installed_version_newer') if Gem::Version.new(version) > Gem::Version.new(display)
+      deferred('installed_version_newer') if version && Gem::Version.new(version) > Gem::Version.new(display)
     end
-    receipt = active && File.file?(File.join(active, RECEIPT)) ? JSON.parse(C.read_small(File.join(active, RECEIPT))) : {}
+    receipt = (active && read_receipt(active)) || {}
     materialize = active_scan['status'] != 'ok' || receipt['installKey'] != key
-    root = active
     engine_link = File.join(@engine, 'lib/dxmt')
     engine_target = Pathname.new(@current).relative_path_from(Pathname.new(File.dirname(engine_link))).to_s
     engine_changed = !link_matches?(engine_link, engine_target)
@@ -214,29 +272,71 @@ class CyderGraphicsUpdate
         prefix_changes << [arch, destination] unless matches
       end
     end
-    return {'status' => 'ok', 'changed' => false, 'version' => display, 'installKey' => key} unless materialize || engine_changed || !prefix_changes.empty?
-    idle!
-    # A prefix-scoped executor cannot mutate shared graphics. Retry under the global barrier.
-    deferred('global_scope_required') unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
-    FileUtils.mkdir_p(@base)
-    deferred('linked_install_directory') unless File.realpath(@base) == @base
-    lock_path = File.join(@runtime, 'graphics/.dxmt-update.lock')
-    File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
-      deferred('another_graphics_update') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
-      idle!
-      deferred('selector_changed_retry') unless (File.symlink?(@current) ? File.readlink(@current) : nil) == selector
-      transaction(root, key, display, materialize, engine_link, engine_target, engine_changed, prefix_changes)
+    {selector: selector, root: active, materialize: materialize, engine_link: engine_link, engine_target: engine_target,
+     engine_changed: engine_changed, prefix_changes: prefix_changes,
+     changes: materialize || engine_changed || !prefix_changes.empty?}
+  end
+  # Leftovers of an updater that never reached its cleanup. Runs only with the update lock held and
+  # an idle proof. Idempotent: a kill at any point here leaves a state the next run resumes.
+  def recover_leftovers
+    prefix_dirs.each do |directory|
+      destination = File.join(directory, 'winemetal.dll')
+      # A kill between the two renames leaves the original only as .old-*: put it back first, so the
+      # prefix keeps a winemetal.dll even if the update below defers. .old-* goes only after a commit.
+      unless File.exist?(destination) || File.symlink?(destination)
+        old = leftovers(directory, 'old').max_by { |path| [File.lstat(path).mtime, path] }
+        File.rename(old, destination) if old
+      end
+      fault(:recovery_after_restore)
+      leftovers(directory, 'new').each { |path| File.unlink(path) }
     end
-  rescue Deferred => e
-    result = {'status' => 'deferred', 'reason' => e.message}
-    result['evidence'] = e.evidence if e.evidence
-    result
-  rescue C::Unknown => e
-    reasons = %w[publisher_unverified system_signature_verifier_unavailable]
-    reason = reasons.include?(e.message) ? e.message : 'verification_or_io_unknown'
-    {'status' => 'deferred', 'reason' => reason}
-  rescue StandardError
-    {'status' => 'deferred', 'reason' => 'verification_or_io_unknown'}
+    sweep_runtime
+    fault(:recovery_before_unmark)
+    remove_markers
+  end
+  # Staging folders and temporary links exist only inside a transaction, which runs under the lock.
+  def sweep_runtime
+    graphics = File.join(@runtime, 'graphics')
+    Dir.children(graphics).sort.each do |name|
+      path = File.join(graphics, name)
+      if name.start_with?('.dxmt-stage-') && File.lstat(path).directory? && !File.symlink?(path)
+        FileUtils.remove_entry_secure(path)
+      elsif name.match?(/\Acurrent-dxmt\.new-[0-9a-f]{16}\z/) && File.symlink?(path)
+        File.unlink(path)
+      end
+    end
+    lib = File.join(@engine, 'lib')
+    if File.directory?(lib) && !File.symlink?(lib)
+      Dir.children(lib).grep(/\Adxmt\.new-[0-9a-f]{16}\z/).each { |name| path = File.join(lib, name); File.unlink(path) if File.symlink?(path) }
+    end
+  end
+  # Nothing to change: plan verified every artifact, including this prefix's winemetal.dll, so only
+  # leftovers are stale (a kill after commit). None is loaded by Wine, so no idle proof is needed.
+  # Never waits: a live updater (lock held) keeps its marker and files.
+  def clear_stale_markers
+    File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
+      next unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      prefix_dirs.each { |directory| %w[new old].each { |kind| leftovers(directory, kind).each { |path| File.unlink(path) } } }
+      sweep_runtime
+      remove_markers
+    end
+  rescue SystemCallError
+    nil # bookkeeping only; the install itself was verified by plan
+  end
+  def remove_markers
+    MARKERS.each do |name|
+      path = File.join(@runtime, 'graphics', name)
+      File.unlink(path) if File.exist?(path) || File.symlink?(path)
+    end
+  end
+  def prefix_dirs
+    return [] unless File.directory?(@prefix)
+    PREFIX_DIRS.map { |relative| File.join(File.realpath(@prefix), relative) }
+               .select { |directory| File.directory?(directory) && !File.symlink?(directory) }
+  end
+  def leftovers(directory, kind)
+    Dir.children(directory).grep(/\Awinemetal\.dll\.#{kind}-[0-9a-f]{16}\z/).sort
+       .map { |name| File.join(directory, name) }.select { |path| File.lstat(path).file? }
   end
   def transaction(root, key, display, materialize, engine_link, engine_target, engine_changed, prefix_changes)
     staging = Dir.mktmpdir('.dxmt-stage-', File.join(@runtime, 'graphics'))
@@ -257,11 +357,13 @@ class CyderGraphicsUpdate
       # Revalidate immediately before any visible changes under the global executor barrier.
       idle!
       File.open(marker, File::WRONLY | File::CREAT | File::EXCL | File::NOFOLLOW, 0600) { |f| f.write(JSON.generate('installKey' => key)); f.fsync }; marked = true
+      fault(:after_marker)
       if object
         File.rename(root, object); root = object
+        fault(:after_object)
       end
       prefix_changes.each do |arch, destination|
-        @fault.call(:before_prefix) if @fault
+        fault(:before_prefix)
         source = File.join(root, arch + '-windows/winemetal.dll')
         deferred('candidate_prefix_member_missing') unless File.file?(source)
         old = destination + '.old-' + SecureRandom.hex(8)
@@ -273,18 +375,21 @@ class CyderGraphicsUpdate
         backups << [destination, old, fresh, existed, original_digest, new_digest]
         FileUtils.cp(source, fresh)
         File.rename(destination, old) if existed
+        fault(:between_prefix_renames)
         File.rename(fresh, destination)
       end
       if engine_changed
         FileUtils.mkdir_p(File.dirname(engine_link))
         links << [engine_link, File.symlink?(engine_link) ? File.readlink(engine_link) : nil]
         atomic_link(engine_link, engine_target)
+        fault(:after_engine_link)
       end
       if object
         links << [@current, File.symlink?(@current) ? File.readlink(@current) : nil]
-        @fault.call(:before_switch) if @fault
+        fault(:before_switch)
         atomic_link(@current, Pathname.new(root).relative_path_from(Pathname.new(File.dirname(@current))).to_s)
       end
+      fault(:after_switch)
       committed = true
       {'status' => 'ok', 'changed' => true, 'version' => display, 'installKey' => key}
     ensure
@@ -311,6 +416,9 @@ class CyderGraphicsUpdate
       end
       unless uncertain
         backups.each { |_, old, fresh, _| [old, fresh].each { |p| begin; File.unlink(p) if File.file?(p); rescue SystemCallError; end } }
+        # Committed: every destination is new, so originals kept from earlier interrupted runs can go.
+        prefix_dirs.each { |directory| leftovers(directory, 'old').each { |path| File.unlink(path) } } if committed
+        fault(:before_unmark)
         File.unlink(marker) if marked && File.file?(marker)
         FileUtils.rm_rf(object) if object && !committed
         FileUtils.rm_rf(staging)

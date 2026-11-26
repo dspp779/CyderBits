@@ -12,6 +12,21 @@ trap cleanup EXIT
 cat >"$TEMP/main.swift" <<'SWIFT'
 import Foundation
 import Darwin
+// Test-only modes: the namespace proof alone, and the real inventory with an injected namespace root.
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--namespace-state" {
+    let result = CyderGraphicsRuntime.wineServersState(root: CommandLine.arguments[2])
+    print(result.reason.isEmpty ? "\(result.state)" : "\(result.state) \(result.reason)"); exit(0)
+}
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--probe-namespace-root" {
+    DispatchQueue.global().async {
+        let root = CommandLine.arguments[2]
+        let result = CyderGraphicsRuntime.probeWithEvidence(engines: "/nonexistent-engines",
+            readServers: { CyderGraphicsRuntime.wineServersState(root: root) })
+        print("state=\(result.state)"); result.evidence.forEach { print($0) }
+        exit(0)
+    }
+    dispatchMain()
+}
 if CommandLine.arguments.count > 1 {
     DispatchQueue.global().async { exit(CyderGraphicsRuntime.run(arguments: CommandLine.arguments)) }
     dispatchMain()
@@ -44,7 +59,7 @@ DispatchQueue.global().async {
         check(G.classify([entry(path)], engines: engine) == .busy)
     }
     var samples: [[G.Entry]?] = [[], nil]
-    check(G.probe(engines: engine, read: { samples.removeFirst() }, pause: {}) == .unknown)
+    check(G.probe(engines: engine, read: { samples.removeFirst() }, pause: {}, readServers: { fatalError("a failed inventory is never cleared") }) == .unknown)
     samples = [[], [entry("/other/wine")]]
     check(G.probe(engines: engine, read: { samples.removeFirst() }, pause: {}) == .busy)
     print("PASS: busy, incomplete inventory, foreign UID, zombie and race evidence")
@@ -62,6 +77,22 @@ DispatchQueue.global().async {
     check(odd.withUnsafeBytes { G.evidenceName($0) } == "a_b_c_d")
     check([UInt8](repeating: 0, count: 4).withUnsafeBytes { G.evidenceName($0) } == "?")
     print("PASS: unknown names each blocking PID with kernel short name and errno only, bounded to 8 lines")
+    // Clearing by the no-wineserver proof: only per-process gaps, never a failed inventory.
+    var calls = 0
+    func cleared(_ entries: [G.Entry]?, servers: (state: G.State, reason: String)) -> (state: G.State, evidence: [String]) {
+        G.probeWithEvidence(engines: engine, read: { entries }, pause: {}, readServers: { calls += 1; return servers })
+    }
+    check(cleared([unreadable, noInfo], servers: (.idle, "")) ==
+          (.idle, ["pid=41 name=bin path_errno=3 image_unreadable no_live_wineserver", "pid=42 name=x info_errno=1 image_unreadable no_live_wineserver"]))
+    check(cleared([unreadable], servers: (.busy, "wineserver_alive")) == (.busy, []))
+    check(cleared([unreadable], servers: (.unknown, "namespace_lock_unreadable")) ==
+          (.unknown, ["pid=41 name=bin path_errno=3 image_unreadable", "namespace namespace_lock_unreadable"]))
+    calls = 0; check(cleared(nil, servers: (.idle, "")) == (.unknown, ["inventory_unavailable"])); check(calls == 0)
+    calls = 0; check(cleared([entry("/Applications/Browser")], servers: (.busy, "")) == (.idle, [])); check(calls == 0)
+    calls = 0; check(cleared([unreadable, entry("/other/wine")], servers: (.idle, "")) == (.busy, [])); check(calls == 0)
+    var serverStates: [(state: G.State, reason: String)] = [(.idle, ""), (.busy, "wineserver_alive")]
+    check(G.probeWithEvidence(engines: engine, read: { [unreadable] }, pause: {}, readServers: { serverStates.removeFirst() }) == (.busy, []))
+    print("PASS: unreadable processes clear only with no live wineserver in both samples; failed inventory and busy images never consult it")
     let birth = G.Identity(pid: 123, uid: uid, seconds: 100, micros: 200)
     let foreign = G.CodeIdentity(flags: 1, team: "ABCDEFGHIJ", cdHash: [UInt8](repeating: 7, count: 20))
     func excludes(_ error: Int32 = ENOENT, code: G.CodeIdentity? = foreign, after: G.Identity? = birth) -> Bool {
@@ -104,7 +135,9 @@ DispatchQueue.global().async {
     var prefixStates: [G.State] = [.idle, .busy]
     check(G.probe(engines: engine, prefix: "/prefix", server: "/engine/bin/wineserver", read: { [excluded] }, pause: {}, readPrefix: { _, _ in prefixStates.removeFirst() }) == .busy)
     prefixStates = [.idle, .unknown]
-    check(G.probe(engines: engine, prefix: "/prefix", server: "/engine/bin/wineserver", read: { [excluded] }, pause: {}, readPrefix: { _, _ in prefixStates.removeFirst() }) == .unknown)
+    check(G.probe(engines: engine, prefix: "/prefix", server: "/engine/bin/wineserver", read: { [excluded] }, pause: {}, readPrefix: { _, _ in prefixStates.removeFirst() }, readServers: { (.unknown, "namespace_test") }) == .unknown)
+    prefixStates = [.idle, .unknown]
+    check(G.probe(engines: engine, prefix: "/prefix", server: "/engine/bin/wineserver", read: { [excluded] }, pause: {}, readPrefix: { _, _ in prefixStates.removeFirst() }, readServers: { (.idle, "") }) == .idle)
     check(G.prefixState(prefix: nil, server: nil) == .unknown)
     let testRoot = ProcessInfo.processInfo.environment["CYDER_GRAPHICS_TEST_ROOT"]!
     check(G.prefixState(prefix: testRoot + "/missing-prefix", server: "/usr/bin/true") == .idle)
@@ -128,17 +161,47 @@ puts 'PASS: standalone update executes inside native global barrier'
 RUBY
 "$TEMP/test" --graphics-update-guard "$TEMP/owners" "$TEMP/resources" "$TEMP/runtime" "$TEMP/runtime/Engines/wine" "$TEMP/prefix"
 
+# Wineserver namespace fixtures: real locks and sockets in an injected root, never /private/tmp/.wine-UID.
+/usr/bin/python3 - "$TEMP/test" "$TEMP" <<'PYNS'
+import fcntl,os,shutil,socket,subprocess,sys
+exe,root=sys.argv[1],sys.argv[2]+'/ns'
+def state():
+    return subprocess.run([exe,'--namespace-state',root],capture_output=True,text=True,check=True).stdout.strip()
+def server(name):
+    d=os.path.join(root,name); os.makedirs(d); os.chmod(d,0o700); return d
+assert state()=='idle', state()                                   # no namespace root at all
+os.makedirs(root); os.chmod(root,0o700); assert state()=='idle'     # empty root
+d=server('server-1-2'); open(d+'/lock','w').close(); assert state()=='idle'   # crash leftover: unheld lock
+s=socket.socket(socket.AF_UNIX); s.bind(d+'/socket'); s.close()
+assert state()=='idle', state()                                   # stale socket file: connection refused
+holder=subprocess.Popen(['/usr/bin/python3','-c','import fcntl,sys,time;f=open(sys.argv[1],"r+");fcntl.lockf(f,fcntl.LOCK_EX,1,0);print(1,flush=True);time.sleep(30)',d+'/lock'],stdout=subprocess.PIPE)
+holder.stdout.readline()
+assert state()=='busy wineserver_alive', state()                  # held lock = live server
+holder.kill(); holder.wait()
+assert state()=='idle', state()                                   # SIGKILLed holder releases the lock
+os.unlink(d+'/socket'); s=socket.socket(socket.AF_UNIX); s.bind(d+'/socket'); s.listen(1)
+assert state()=='busy wineserver_alive', state()                  # listening socket without lock
+s.close(); os.unlink(d+'/socket')
+os.chmod(d,0o755); assert state()=='unknown namespace_invalid', state(); os.chmod(d,0o700)
+os.unlink(d+'/lock'); os.mkdir(d+'/lock'); assert state().startswith('unknown namespace_lock'), state(); os.rmdir(d+'/lock')
+os.chmod(root,0o000); assert state()=='unknown namespace_root_unreadable', state(); os.chmod(root,0o700)
+shutil.rmtree(root); open(root,'w').close(); assert state()=='unknown namespace_root_invalid', state(); os.unlink(root)
+print('PASS: namespace proof: no root, empty, crash leftovers and killed holders are idle; held lock or listening socket is busy; unreadable or invalid is unknown')
+PYNS
 # Real kernel: live processes whose image path no longer resolves. Other processes on this Mac may
 # also block the probe (or a running game makes it busy), so assert only on the evidence for ours.
-expect_unreadable() { # label pid errno
-  local output status
-  set +e; output="$("$TEMP/test" --graphics-runtime-state "$TEMP/no-engines")"; status=$?; set -e
-  if [[ "$status" == 0 ]]; then echo "SKIP: $1: Mac is busy with Wine, evidence not collected"; return; fi
-  [[ "$status" == 75 ]] || { echo "FAIL: $1 gave status $status"; exit 1; }
-  grep -qx "cyder-graphics-v1 unknown pid=$2 name=sleeper path_errno=$3 image_unreadable" <<<"$output" ||
-    { echo "FAIL: $1: missing evidence for $2"; echo "$output"; exit 1; }
-  echo "PASS: $1 stays unknown and is named with path errno $3"
+expect_unreadable() { # label pid errno: blocks while a wineserver may live, clears once none can
+  local output
+  output="$("$TEMP/test" --probe-namespace-root "$TEMP/ns-unreadable")"
+  if [[ "$(head -1 <<<"$output")" == "state=busy" ]]; then echo "SKIP: $1: Mac is busy with Wine"; return; fi
+  [[ "$(head -1 <<<"$output")" == "state=unknown" ]] || { echo "FAIL: $1: unreadable namespace root did not keep unknown"; echo "$output"; exit 1; }
+  grep -qx "pid=$2 name=sleeper path_errno=$3 image_unreadable" <<<"$output" || { echo "FAIL: $1: missing evidence for $2"; echo "$output"; exit 1; }
+  output="$("$TEMP/test" --probe-namespace-root "$TEMP/ns-absent")"
+  [[ "$(head -1 <<<"$output")" == "state=idle" ]] || { echo "FAIL: $1: no wineserver did not clear"; echo "$output"; exit 1; }
+  grep -qx "pid=$2 name=sleeper path_errno=$3 image_unreadable no_live_wineserver" <<<"$output" || { echo "FAIL: $1: cleared line missing"; echo "$output"; exit 1; }
+  echo "PASS: $1 (path errno $3) blocks while a wineserver may live and is cleared, by name, once none can"
 }
+: >"$TEMP/ns-unreadable" # a namespace root that is not a directory: the proof is unavailable
 if command -v clang >/dev/null; then
   printf '#include <unistd.h>\nint main(void){sleep(30);return 0;}\n' >"$TEMP/sleeper.c"
   clang -o "$TEMP/sleeper" "$TEMP/sleeper.c"

@@ -353,7 +353,8 @@ Swift：`prepareEnvironmentAndShowSettings` 走完整 ensure；
 | prepend 仍落到 WineD3D | 檢查 `cxcompatdb` log 的 rejected path、PE machine／signature、MoltenVK／DXMT dependency；再確認 `WINEDEBUG=+loaddll` |
 | Finder 一直用舊 DXVK | 預期：Finder 不升級；開一次 Cyder.app |
 | `create-cyder-app` 失敗 | `dist/artifacts/graphics/` 是否 DXVK／DXMT 兩組 version／sha／tar 齊 |
-| 圖形更新回 `process_inventory_unknown`（`CYD-GFX-001`／`CYD-REPAIR-001`），沒有 Wine 程序也一樣 | 看 deferred JSON 的 `evidence`（或直接跑 `CyderSwift --graphics-runtime-state`）：每行是一個無法確認的程序，只含 PID、kernel 短名稱與 errno。`path_errno=2`（ENOENT）代表執行檔所在的資料夾在程序執行中被刪除（例如 `brew upgrade`／cleanup、App 自動更新換掉舊版本）；他廠 Developer ID 程序可由簽章排除，ad-hoc、未簽章或 Cyder 自己 Team 的程序不行。`path_errno=3`（ESRCH）代表執行檔所在的卷宗已不存在（例如強制退出的 DMG、拔除的外接碟、斷線的網路或 FUSE 卷宗）；這時 kernel 也拿不到簽章，一律不能排除。結束該程序後重試 |
+| 圖形更新回 `process_inventory_unknown`（`CYD-GFX-001`／`CYD-REPAIR-001`），沒有 Wine 程序也一樣 | 看 deferred JSON 的 `evidence`（或直接跑 `CyderSwift --graphics-runtime-state`）：每行是一個無法確認的程序，只含 PID、kernel 短名稱與 errno。`path_errno=2`（ENOENT）是執行中被刪掉安裝資料夾（`brew upgrade`、App 自動更新）；`path_errno=3`（ESRCH）是執行檔所在卷宗已不存在（強制退出的 DMG、拔除的外接碟、斷線的網路或 FUSE 卷宗），此時 kernel 也拿不到簽章。這類程序只在 `/private/tmp/.wine-UID/server-*` 全部沒有活著的 wineserver（沒有 lock holder、socket 連不上）時排除，記錄為 `cleared … no_live_wineserver`；當機留下的 server 資料夾視為空。仍為 unknown 時，`evidence` 會多一行 `namespace …` 說明原因；整份程序清單讀不到（`inventory_unavailable`）時一律不排除 |
+| 圖形更新曾中斷（強制結束、當機、斷電） | 不需手動處理。`.dxmt-update-in-progress`／`.dxmt-update-uncertain` 只在 `.dxmt-update.lock` 沒人持有時視為過期：沒有要改的東西就直接清掉；要改時在 lock 與 idle 證明下先把只剩 `.old-*` 的 `winemetal.dll` 放回、刪掉 `.new-*`、staging 與暫存連結，再重新比對 manifest。receipt 損毀時改讀 `.cyder-graphics-version`／`version`，都讀不到就重裝；只有讀得到且較新的版本會保留 |
 
 驗證契約（不需開遊戲）：
 

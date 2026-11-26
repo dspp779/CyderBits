@@ -121,6 +121,28 @@ struct CyderEnvironmentProbe {
         else { return .unknown("observation-raced") }
         return result
     }
+    /// Liveness of one server directory without verifying who owns it: any lock holder or
+    /// connectable socket counts as alive. Used to prove that no Wine client can be running.
+    enum ServerLiveness: Equatable { case alive, empty, unknown(String) }
+    static func serverLiveness(directory: String) -> ServerLiveness {
+        let lockPath = directory + "/lock", socketPath = directory + "/socket"
+        let fd = Darwin.open(lockPath, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 {
+            guard errno == ENOENT else { return .unknown("lock-unreadable") }
+        } else {
+            defer { Darwin.close(fd) }
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == getuid() else { return .unknown("lock-invalid") }
+            var region = flock(l_start: 0, l_len: 1, l_pid: 0, l_type: Int16(F_WRLCK), l_whence: Int16(SEEK_SET))
+            guard fcntl(fd, F_GETLK, &region) == 0 else { return .unknown("lock-query-failed") }
+            if region.l_type != F_UNLCK { return .alive }
+        }
+        switch socketState(socketPath) {
+        case .absent: return .empty
+        case .connected: return .alive
+        case .unknown: return .unknown("socket-unknown")
+        }
+    }
     private enum SocketState { case connected, absent, unknown }
     private static func socketAbsent(_ path: String) -> Bool { socketState(path) == .absent }
     private static func socketState(_ path: String) -> SocketState {

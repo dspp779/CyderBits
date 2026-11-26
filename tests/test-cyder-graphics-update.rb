@@ -79,7 +79,7 @@ class GraphicsUpdateTest < Minitest::Test
     assert_equal 'pid=41 name=bin path_errno=3 image_unreadable; pid=42 name=a_b_c info_errno=1 image_unreadable',
       CyderGraphicsUpdate.unknown_evidence(text)
     assert_nil CyderGraphicsUpdate.unknown_evidence("cyder-graphics-v1 idle\n")
-    assert_equal 8, CyderGraphicsUpdate.unknown_evidence("cyder-graphics-v1 unknown pid=1\n" * 20).split('; ').size
+    assert_equal 9, CyderGraphicsUpdate.unknown_evidence("cyder-graphics-v1 unknown pid=1\n" * 20).split('; ').size
     apply; old = current; configure('B'); before = snapshot
     update = updater
     update.instance_variable_set(:@probe_input, nil)
@@ -151,14 +151,122 @@ class GraphicsUpdateTest < Minitest::Test
     assert_equal 'deferred',apply(probe: -> { :busy })['status']; assert_equal 'stale',bytes
     assert_equal 'ok',apply['status']; assert_equal root,current; assert_equal '64 A',bytes; assert_settings
   end
-  def test_prefix_copy_failure_restores_original_and_incomplete_transaction_blocks_retry
+  def test_prefix_copy_failure_restores_original_and_stale_marker_never_blocks
     apply; old=current; configure('B')
     FileUtils.stub(:cp, ->(*) { raise IOError }) do
       assert_equal 'deferred',apply['status']
     end
     assert_equal old,current; assert_equal '64 A',bytes; assert_settings
-    marker=File.join(@runtime,'graphics/.dxmt-update-in-progress'); File.write(marker,'interrupted')
-    before=snapshot; assert_equal 'unresolved_previous_update',apply['reason']; assert_equal before,snapshot
+    # Replaces the old "unresolved_previous_update" forever-block: a marker whose updater is gone
+    # (lock free) is recovered under lock + idle, and every artifact is re-verified.
+    MARKERS.each { |name| File.write(File.join(@runtime,'graphics',name),'interrupted') }
+    assert_equal 'ok',apply['status']; assert_equal '64 B',bytes; refute_equal old,current
+    assert_clean; assert_settings
+  end
+  MARKERS = CyderGraphicsUpdate::MARKERS
+  def leftovers
+    Dir.glob([@runtime + '/**/*', @prefix + '/**/*'], File::FNM_DOTMATCH).map { |p| File.basename(p) }
+       .select { |n| n.match?(/\.(old|new)-[0-9a-f]{16}\z|\A\.dxmt-stage-/) || MARKERS.include?(n) }
+  end
+  def assert_clean; assert_equal [], leftovers; end
+  def installed_state
+    root = current
+    {current: Dir.glob(root + '/**/*').select { |p| File.file?(p) }.sort.map { |p| [p.delete_prefix(root), File.read(p)] },
+     engine: File.readlink(File.join(@engine,'lib/dxmt')),
+     prefix: %w[system32 syswow64].map { |d| File.read(File.join(@prefix,'drive_c/windows',d,'winemetal.dll')) }}
+  end
+  def dlls_present?
+    %w[system32 syswow64].all? do |d|
+      dir = File.join(@prefix,'drive_c/windows',d)
+      File.file?(File.join(dir,'winemetal.dll')) || Dir.children(dir).any? { |n| n.match?(/\Awinemetal\.dll\.old-/) }
+    end
+  end
+  # Kill without running ensure (exit!), as a crash, SIGKILL or power loss would.
+  def killed_at(point, after: nil)
+    pid = fork do
+      $stderr.reopen(File::NULL)
+      updater(fault: ->(phase) { exit!(9) if phase == point && (after.nil? || (after -= 1) < 0) }).apply
+      exit!(0)
+    end
+    Process.wait(pid); $?.exitstatus
+  end
+  def test_kill_at_every_step_then_rerun_matches_uninterrupted_install
+    apply; configure('B'); reference = nil
+    Dir.mktmpdir do |clean|
+      FileUtils.cp_r(@temp + '/.', clean)
+      saved = [@temp, @runtime, @engine, @prefix, @resources]
+      @temp = clean; @runtime = File.join(clean,'runtime'); @engine = File.join(@runtime,'Engines/wine')
+      @prefix = File.join(clean,'prefix'); @resources = File.join(clean,'resources')
+      assert_equal 'ok', apply['status']; reference = installed_state
+      @temp, @runtime, @engine, @prefix, @resources = saved
+    end
+    base = Dir.mktmpdir('cyder-kill-'); FileUtils.cp_r(@temp + '/.', base)
+    points = [[:after_marker], [:after_object], [:before_prefix], [:between_prefix_renames],
+              [:between_prefix_renames, 1], [:after_engine_link], [:before_switch], [:after_switch], [:before_unmark]]
+    points.each do |point, after|
+      FileUtils.rm_rf(Dir.glob(@temp + '/*')); FileUtils.cp_r(base + '/.', @temp)
+      File.unlink(File.join(@engine,'lib/dxmt')) # also exercise the engine link step
+      assert_equal 9, killed_at(point, after: after), "fault #{point} was not reached"
+      assert dlls_present?, "#{point}: prefix lost winemetal.dll and its backup"
+      assert_equal 'ok', apply['status'], "#{point}: rerun did not recover"
+      assert_equal reference, installed_state, "#{point}: state differs from an uninterrupted install"
+      assert_equal [], leftovers, "#{point}: leftovers remain"; assert_settings
+    end
+  ensure
+    FileUtils.rm_rf(base) if base
+  end
+  def test_kill_inside_recovery_is_resumable
+    apply; configure('B')
+    assert_equal 9, killed_at(:between_prefix_renames)
+    assert_equal 9, killed_at(:recovery_after_restore)
+    assert dlls_present?
+    assert_equal 9, killed_at(:recovery_before_unmark)
+    assert dlls_present?
+    assert_equal 'ok', apply['status']; assert_equal '64 B', bytes; assert_clean; assert_settings
+  end
+  def test_restored_original_survives_when_recovery_then_defers
+    apply; configure('B')
+    assert_equal 9, killed_at(:between_prefix_renames)
+    refute File.exist?(File.join(@prefix,'drive_c/windows/system32/winemetal.dll'))
+    states = [:idle, :idle, :busy] # idle for the lock and recovery, busy at the commit re-check
+    assert_equal 'windows_busy_retry_when_idle', apply(probe: -> { states.shift || :busy })['reason']
+    assert_equal '64 A', bytes, 'original winemetal.dll must be back even though the update deferred'
+    assert_equal 'ok', apply['status']; assert_equal '64 B', bytes; assert_clean
+  end
+  def test_busy_mac_with_stale_marker_and_nothing_to_change_is_ok
+    apply; File.write(File.join(@runtime,'graphics/.dxmt-update-in-progress'),'stale'); before = installed_state
+    assert_equal 'ok', apply(probe: -> { flunk 'no probe needed when nothing changes' })['status']
+    assert_equal before, installed_state; assert_clean
+  end
+  def test_marker_of_a_live_updater_is_left_alone
+    apply; configure('B'); marker = File.join(@runtime,'graphics/.dxmt-update-in-progress'); File.write(marker,'live')
+    File.open(File.join(@runtime,'graphics/.dxmt-update.lock'), File::RDWR | File::CREAT) do |lock|
+      lock.flock(File::LOCK_EX)
+      reader, writer = IO.pipe
+      pid = fork { reader.close; writer.write(JSON.generate(updater.apply)); exit!(0) }
+      writer.close; result = JSON.parse(reader.read); Process.wait(pid)
+      assert_equal 'another_graphics_update', result['reason']; assert File.exist?(marker); assert_equal '64 A', bytes
+    end
+    assert_equal 'ok', apply['status']; assert_clean
+  end
+  def test_torn_receipt_falls_back_then_is_replaced_without_blocking
+    apply; root = current; File.write(File.join(root, CyderGraphicsUpdate::RECEIPT), '{"displayVer')
+    assert_equal '0.80', updater.active_version(root)
+    assert_equal 'ok', apply['status']; refute_equal root, current; assert_clean
+    root = current; %w[.cyder-graphics-version version].each { |n| File.write(File.join(root, n), "\0garbage") }
+    File.write(File.join(root, CyderGraphicsUpdate::RECEIPT), '[1]')
+    assert_nil updater.active_version(root)
+    assert_equal 'ok', apply['status']; refute_equal root, current
+  end
+  def test_probe_accepts_cleared_lines_only_before_idle
+    update = updater; update.instance_variable_set(:@probe_input, nil)
+    run = ->(text, status) { C.stub(:command, ->(*) { [nil, text, status] }) { update.probe } }
+    assert_equal :idle, run.("cyder-graphics-v1 cleared pid=4 name=bin path_errno=2 image_unreadable no_live_wineserver\ncyder-graphics-v1 idle\n", 10)
+    assert_equal :idle, run.("cyder-graphics-v1 idle\n", 10)
+    assert_equal :unknown, run.("noise\ncyder-graphics-v1 idle\n", 10)
+    assert_equal :unknown, run.("cyder-graphics-v1 idle\ncyder-graphics-v1 cleared x\n", 10)
+    assert_equal :unknown, run.("cyder-graphics-v1 idle\n", 0)
+    assert_equal :busy, run.("cyder-graphics-v1 busy\n", 0)
   end
   def test_real_extractor_rejects_traversal_links_and_duplicate_members
     decoder=File.join(@resources,'tools/zstd/zstd'); FileUtils.mkdir_p(File.dirname(decoder))
