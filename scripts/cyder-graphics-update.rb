@@ -258,10 +258,8 @@ class CyderGraphicsUpdate
     File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
       deferred('another_graphics_update') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
       idle!
-      # Keep only the newest retired set: the one this run creates.
-      Dir.children(graphics).grep(/\A\.dxmt-retired-/).each { |name| FileUtils.remove_entry_secure(File.join(graphics, name)) }
       retired = File.join(graphics, '.dxmt-retired-' + SecureRandom.hex(8))
-      Dir.mkdir(retired, 0700)
+      Dir.mkdir(retired, 0700); @retired = retired
       items = ['current-dxmt', 'dxmt', *MARKERS].map { |name| [File.join(graphics, name), File.join(retired, name)] }
       link = File.join(@engine, 'lib/dxmt')
       items << [link, link + '.retired-' + SecureRandom.hex(8)] if File.directory?(File.join(@engine, 'lib')) && !File.symlink?(File.join(@engine, 'lib'))
@@ -276,17 +274,38 @@ class CyderGraphicsUpdate
         fault(:rebuild_retire)
         File.rename(from, to); moves << [from, to]
       end
+      fault(:rebuild_retired)
     end
     second = apply
-    return second.merge('rebuilt' => true, 'previousReason' => first['reason']) if second['status'] == 'ok'
-    restore_retired(moves)
-    second.merge('rebuildRolledBack' => true, 'previousReason' => first['reason'])
+    if second['status'] == 'ok'
+      prune_retired(except: File.dirname(moves.find { |from, _| from.start_with?(graphics + '/') }&.last.to_s))
+      return second.merge('rebuild' => 'done', 'previousReason' => first['reason'])
+    end
+    restore_retired(moves || [])
+    second.merge('rebuild' => 'rolled_back', 'previousReason' => first['reason']) # strings only: Swift parses [String: String]
   rescue Deferred => e
-    restore_retired(moves) if moves && !moves.empty?
-    {'status' => 'deferred', 'reason' => e.message, 'previousReason' => first && first['reason']}.compact
+    restore_retired(moves) if moves && (!moves.empty? || @retired)
+    {'status' => 'deferred', 'reason' => e.message, 'evidence' => e.evidence, 'previousReason' => first && first['reason']}.compact
   rescue StandardError
-    restore_retired(moves) if moves && !moves.empty?
+    restore_retired(moves) if moves && (!moves.empty? || @retired)
     {'status' => 'deferred', 'reason' => 'verification_or_io_unknown', 'previousReason' => first && first['reason']}.compact
+  end
+  # Only after a successful fresh install, and best-effort: an older set may be the only copy left
+  # by a repair that was killed after retiring, so it must outlive any failed attempt.
+  def prune_retired(except:)
+    graphics = File.join(@runtime, 'graphics')
+    Dir.children(graphics).grep(/\A\.dxmt-retired-/).each do |name|
+      path = File.join(graphics, name)
+      next if path == except
+      begin
+        FileUtils.chmod_R('u+rwx', path) # retired files may be the unreadable ones that caused the rebuild
+        FileUtils.remove_entry_secure(path)
+      rescue SystemCallError
+        nil
+      end
+    end
+  rescue SystemCallError
+    nil
   end
   # Put retired items back where the failed fresh apply left the place free (absent or an empty
   # folder it created). Anything else there is newer and stays; the retired copy is kept.
@@ -300,6 +319,7 @@ class CyderGraphicsUpdate
         end
         File.rename(to, from) unless File.exist?(from) || File.symlink?(from)
       end
+      Dir.rmdir(@retired) if @retired && File.directory?(@retired) && Dir.empty?(@retired)
     end
   rescue SystemCallError
     nil # the retired copies stay in place for the next repair

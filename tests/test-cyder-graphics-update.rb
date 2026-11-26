@@ -293,7 +293,7 @@ class GraphicsUpdateTest < Minitest::Test
       assert_equal reason, apply['reason'], "#{reason}: setup did not produce it"
       assert_equal before, snapshot, "#{reason}: a normal apply must not rebuild"
       result = updater.repair
-      assert_equal ['ok', true, reason], result.values_at('status', 'rebuilt', 'previousReason'), reason
+      assert_equal ['ok', 'done', reason], result.values_at('status', 'rebuild', 'previousReason'), reason
       assert_equal reference, installed_state, "#{reason}: rebuilt state differs from a fresh install"
       assert_equal 1, retired_sets.size, "#{reason}: old install must be kept aside"
       assert_equal 'ok', apply['status']; assert_settings
@@ -302,7 +302,7 @@ class GraphicsUpdateTest < Minitest::Test
     FileUtils.chmod_R('u+rwx', base) if base; FileUtils.rm_rf(base) if base
   end
   def test_repair_keeps_only_the_newest_retired_set
-    apply; 2.times { BREAKERS['current_link_type_unknown'].call(self); assert_equal true, updater.repair['rebuilt'] }
+    apply; 2.times { BREAKERS['current_link_type_unknown'].call(self); assert_equal 'done', updater.repair['rebuild'] }
     assert_equal 1, retired_sets.size
   end
   def test_repair_never_rebuilds_for_process_scope_or_bundle_reasons
@@ -315,7 +315,8 @@ class GraphicsUpdateTest < Minitest::Test
     bad = ->(_, target) { FileUtils.cp_r(@payload, File.join(target,'dxmt')); File.write(File.join(target,'dxmt/x86_64-unix/winemetal.so'),'corrupt') }
     # A rebuild whose fresh install fails puts every retired item back.
     result = updater(extract: bad).repair
-    assert_equal [true, 'current_link_type_unknown'], result.values_at('rebuildRolledBack', 'previousReason')
+    assert_equal ['rolled_back', 'current_link_type_unknown'], result.values_at('rebuild', 'previousReason')
+    assert result.values.all?(String), 'a rolled-back result must keep its specific Swift message'
     assert_equal 'candidate_verification_failed', result['reason']
     assert File.directory?(File.join(@runtime,'graphics/current-dxmt')) && !File.symlink?(File.join(@runtime,'graphics/current-dxmt'))
     assert_equal '64 A', bytes; assert_settings
@@ -326,6 +327,41 @@ class GraphicsUpdateTest < Minitest::Test
     states = [:busy] # the first apply defers before probing; repair's own idle check sees busy
     assert_equal 'windows_busy_retry_when_idle', updater(probe: -> { states.shift || :busy }).repair['reason']
     assert_equal before, snapshot
+  end
+  def test_repair_keeps_evidence_when_probe_is_unknown
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    update = updater; update.instance_variable_set(:@probe_input, nil)
+    update.define_singleton_method(:probe) { @probe_evidence = 'pid=7 name=bin path_errno=2 image_unreadable'; :unknown }
+    result = update.repair
+    assert_equal ['process_inventory_unknown', 'pid=7 name=bin path_errno=2 image_unreadable'], result.values_at('reason', 'evidence')
+    assert result.values.all?(String)
+  end
+  def test_killed_repair_keeps_old_install_through_a_failing_next_repair_and_launch
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == :rebuild_retired }).repair; exit!(0) }
+    Process.wait(pid); assert_equal 9, $?.exitstatus
+    assert_equal 1, retired_sets.size
+    old = retired_sets.first
+    # The next launch runs plain apply: it must work or defer, never crash.
+    launch = apply(extract: ->(*) { raise IOError })
+    assert_includes %w[ok deferred], launch['status']
+    refute_equal 'invalid_or_unavailable_update', launch['reason']
+    configure('B')
+    failing = updater(extract: ->(*) { raise IOError }).repair
+    assert_equal 'deferred', failing['status']
+    assert File.directory?(old), 'the only copy of the old install must survive a failing repair'
+    assert_equal [old], retired_sets, 'a failed rebuild leaves no empty retired set behind'
+    assert_equal 'ok', updater.repair['status']; assert_equal '64 B', bytes
+    assert File.directory?(old), 'kept until a later rebuild succeeds'
+  end
+  def test_cli_dispatches_repair_only_with_the_flag
+    script = File.expand_path('../scripts/cyder-graphics-update.rb', __dir__)
+    args = ['apply', '--resources', @resources, '--runtime', @runtime, '--engine', @engine, '--prefix', @prefix]
+    [{}, {'CYDER_GRAPHICS_REBUILD' => '1'}].each do |env|
+      out = IO.popen(env.merge('CYDER_EXECUTION_RUNTIME_MUTATION' => '1'), ['/usr/bin/ruby', script, *args], err: File::NULL, &:read)
+      reason = JSON.parse(out.lines.last)['reason']
+      refute_equal 'invalid_or_unavailable_update', reason, "CLI #{env} crashed instead of reaching the updater"
+    end
   end
   def test_kill_while_retiring_then_normal_apply_recovers
     apply; reference = fresh_reference
