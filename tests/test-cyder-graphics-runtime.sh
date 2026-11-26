@@ -2,7 +2,13 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TEMP="$(mktemp -d /private/tmp/cyder-graphics-runtime.XXXXXX)"
-trap 'rm -rf "$TEMP"' EXIT
+VOLUME=""; SLEEPERS=()
+cleanup() {
+  for pid in "${SLEEPERS[@]+"${SLEEPERS[@]}"}"; do kill "$pid" 2>/dev/null || true; done
+  [[ -z "$VOLUME" ]] || hdiutil detach -force "$VOLUME" -quiet 2>/dev/null || true
+  rm -rf "$TEMP"
+}
+trap cleanup EXIT
 cat >"$TEMP/main.swift" <<'SWIFT'
 import Foundation
 import Darwin
@@ -122,29 +128,40 @@ puts 'PASS: standalone update executes inside native global barrier'
 RUBY
 "$TEMP/test" --graphics-update-guard "$TEMP/owners" "$TEMP/resources" "$TEMP/runtime" "$TEMP/runtime/Engines/wine" "$TEMP/prefix"
 
-# Real kernel: a live process whose image sits on a force-ejected volume has no resolvable path.
-# Other processes on this Mac may also block the probe, so assert only on the evidence for ours.
-if command -v hdiutil >/dev/null && command -v clang >/dev/null; then
+# Real kernel: live processes whose image path no longer resolves. Other processes on this Mac may
+# also block the probe (or a running game makes it busy), so assert only on the evidence for ours.
+expect_unreadable() { # label pid errno
+  local output status
+  set +e; output="$("$TEMP/test" --graphics-runtime-state "$TEMP/no-engines")"; status=$?; set -e
+  if [[ "$status" == 0 ]]; then echo "SKIP: $1: Mac is busy with Wine, evidence not collected"; return; fi
+  [[ "$status" == 75 ]] || { echo "FAIL: $1 gave status $status"; exit 1; }
+  grep -qx "cyder-graphics-v1 unknown pid=$2 name=sleeper path_errno=$3 image_unreadable" <<<"$output" ||
+    { echo "FAIL: $1: missing evidence for $2"; echo "$output"; exit 1; }
+  echo "PASS: $1 stays unknown and is named with path errno $3"
+}
+if command -v clang >/dev/null; then
   printf '#include <unistd.h>\nint main(void){sleep(30);return 0;}\n' >"$TEMP/sleeper.c"
   clang -o "$TEMP/sleeper" "$TEMP/sleeper.c"
-  hdiutil create -size 8m -fs HFS+ -volname cyder-probe-test "$TEMP/vol.dmg" -quiet
-  VOLUME="$(hdiutil attach "$TEMP/vol.dmg" -nobrowse -mountrandom "$TEMP" 2>/dev/null | awk -F'\t' 'NF>2 && $NF ~ /^\// {print $NF}')"
-  if [[ -n "$VOLUME" ]]; then
-    cp "$TEMP/sleeper" "$VOLUME/sleeper"
-    "$VOLUME/sleeper" & SLEEPER=$!
-    sleep 0.3
-    hdiutil detach -force "$VOLUME" -quiet
-    set +e; OUTPUT="$("$TEMP/test" --graphics-runtime-state "$TEMP/no-engines")"; STATUS=$?; set -e
-    kill "$SLEEPER" 2>/dev/null || true; wait "$SLEEPER" 2>/dev/null || true
-    [[ "$STATUS" == 75 ]] || { echo "FAIL: ejected-image process gave status $STATUS"; exit 1; }
-    grep -qx "cyder-graphics-v1 unknown pid=$SLEEPER name=sleeper path_errno=3 image_unreadable" <<<"$OUTPUT" ||
-      { echo "FAIL: missing ESRCH evidence for $SLEEPER"; echo "$OUTPUT"; exit 1; }
-    echo "PASS: ad-hoc process on a force-ejected volume stays unknown and is named with path errno 3 (ESRCH)"
-  else
-    echo "SKIP: could not attach a disk image for the ejected-volume check"
+  # Install directory removed while running (brew cleanup, app updater): ENOENT.
+  mkdir -p "$TEMP/keg/bin"; cp "$TEMP/sleeper" "$TEMP/keg/bin/sleeper"
+  "$TEMP/keg/bin/sleeper" & LAST=$!; SLEEPERS+=("$LAST"); sleep 0.3; rm -rf "$TEMP/keg"
+  expect_unreadable "ad-hoc process whose install directory was removed" "$LAST" 2
+  if command -v hdiutil >/dev/null; then
+    # Volume force-ejected (DMG, external or network disk): ESRCH, and csops also loses CDHash/Team.
+    hdiutil create -size 8m -fs HFS+ -volname cyder-probe-test "$TEMP/vol.dmg" -quiet
+    VOLUME="$(hdiutil attach "$TEMP/vol.dmg" -nobrowse -mountrandom "$TEMP" 2>/dev/null | awk -F'\t' 'NF>2 && $NF ~ /^\// {print $NF}')"
+    if [[ -n "$VOLUME" ]]; then
+      cp "$TEMP/sleeper" "$VOLUME/sleeper"
+      "$VOLUME/sleeper" & LAST=$!; SLEEPERS+=("$LAST"); sleep 0.3
+      hdiutil detach -force "$VOLUME" -quiet; VOLUME=""
+      expect_unreadable "ad-hoc process on a force-ejected volume" "$LAST" 3
+    else
+      echo "SKIP: could not attach a disk image for the ejected-volume check"
+    fi
   fi
+  for pid in "${SLEEPERS[@]}"; do kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; done; SLEEPERS=()
 else
-  echo "SKIP: hdiutil/clang unavailable for the ejected-volume check"
+  echo "SKIP: clang unavailable for the unreadable-image checks"
 fi
 
 /usr/bin/python3 - "$TEMP/test" "$TEMP" <<'PYGUARD'

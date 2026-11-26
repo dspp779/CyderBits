@@ -353,7 +353,7 @@ Swift：`prepareEnvironmentAndShowSettings` 走完整 ensure；
 | prepend 仍落到 WineD3D | 檢查 `cxcompatdb` log 的 rejected path、PE machine／signature、MoltenVK／DXMT dependency；再確認 `WINEDEBUG=+loaddll` |
 | Finder 一直用舊 DXVK | 預期：Finder 不升級；開一次 Cyder.app |
 | `create-cyder-app` 失敗 | `dist/artifacts/graphics/` 是否 DXVK／DXMT 兩組 version／sha／tar 齊 |
-| 圖形更新回 `process_inventory_unknown`（`CYD-GFX-001`／`CYD-REPAIR-001`），沒有 Wine 程序也一樣 | 看 deferred JSON 的 `evidence`（或直接跑 `CyderSwift --graphics-runtime-state`）：每行是一個無法確認的程序，只含 PID、kernel 短名稱與 errno。`path_errno=3`（ESRCH）代表執行檔所在的卷宗已不存在（例如強制退出的 DMG、斷線的網路或 FUSE 卷宗）；這時 kernel 也拿不到簽章，不能排除，請結束該程序 |
+| 圖形更新回 `process_inventory_unknown`（`CYD-GFX-001`／`CYD-REPAIR-001`），沒有 Wine 程序也一樣 | 看 deferred JSON 的 `evidence`（或直接跑 `CyderSwift --graphics-runtime-state`）：每行是一個無法確認的程序，只含 PID、kernel 短名稱與 errno。`path_errno=2`（ENOENT）代表執行檔所在的資料夾在程序執行中被刪除（例如 `brew upgrade`／cleanup、App 自動更新換掉舊版本）；他廠 Developer ID 程序可由簽章排除，ad-hoc、未簽章或 Cyder 自己 Team 的程序不行。`path_errno=3`（ESRCH）代表執行檔所在的卷宗已不存在（例如強制退出的 DMG、拔除的外接碟、斷線的網路或 FUSE 卷宗）；這時 kernel 也拿不到簽章，一律不能排除。結束該程序後重試 |
 
 驗證契約（不需開遊戲）：
 
