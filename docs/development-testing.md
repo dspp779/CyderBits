@@ -165,6 +165,32 @@ launch stops at graphics preparation with `CYD-WIN-001` and
 build also needs the Developer ID signed `dxmt-0.80.tar.zst` in the graphics
 folder. Never hand out a Developer ID build that was not notarized.
 
+## Testing repair and graphics faults without the real bottle
+
+The launcher takes its folders from `CYDER_SUPPORT`, `CYDER_RUNTIME_ROOT` and
+`CYDER_SHARED_PREFIX`, so a test build can bootstrap, break and repair a
+throwaway environment. Keep it under a `.tmp-*` folder in the checkout (not
+`/tmp` or `~/Documents`); it needs about 1 GB and bootstrap takes ~30 s.
+
+```bash
+APP=$PWD/.tmp-cyder-test/Cyder.app; T=$PWD/.tmp-repair-home
+export CYDER_SUPPORT=$T/support CYDER_RUNTIME_ROOT=$T/runtime CYDER_SHARED_PREFIX=$T/support/bottles/shared
+L=$APP/Contents/Resources/ogom-scripts/cyder_launcher.sh; ENG=$(ls $APP/Contents/Resources/engine-*.tar.zst)
+bash "$L" --engine-src "$ENG" --bootstrap-only     # then break things under $T
+bash "$L" --engine-src "$ENG" --ensure-graphics-only  # what a normal launch does
+bash "$L" --engine-src "$ENG" --repair-prefix         # what 修復 does
+```
+
+- The build must be Developer ID signed, or graphics stop at
+  `publisher_unverified` before any fault is reached.
+- Copy the broken `$T` (`cp -a`) before repairing, to run an older build
+  against the same state.
+- The wineserver namespace (`/private/tmp/.wine-UID`) and the process list are
+  shared with the real Mac: a running game makes the probe busy.
+- A process whose install folder was deleted while it runs is a real-kernel
+  "unreadable image" (`path_errno=2`): build a small C sleeper in a folder,
+  start it, delete the folder. Do not copy Apple binaries for this.
+
 ## Checking the real app
 
 A test build uses the real `~/Library/Application Support/Cyder` settings and
