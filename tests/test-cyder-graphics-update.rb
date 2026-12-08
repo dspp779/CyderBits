@@ -421,15 +421,85 @@ class GraphicsUpdateTest < Minitest::Test
     pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == :rebuild_retired }).repair; exit!(0) }
     Process.wait(pid); assert_equal 1, retired_sets.size
     assert_equal 'ok', apply['status'] # a launch installs fresh
-    assert_equal 'ok', updater.repair['status']; assert_empty retired_sets
+    assert_equal 'ok', updater.repair['status']
+    assert_equal 1, retired_sets.size, 'the newest set stays for inspection'
+    refute File.exist?(File.join(retired_sets.first, '.moves.json')), 'superseded: never restored later'
+  end
+  def kill_repair_at(point)
+    pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == point }).repair; exit!(0) }
+    Process.wait(pid); assert_equal 9, $?.exitstatus, "#{point} not reached"
+  end
+  def test_restore_of_a_killed_repair_waits_for_idle_trust_and_a_real_graphics_folder
+    apply; BREAKERS['installed_version_newer'].call(self); kill_repair_at(:rebuild_retired)
+    lock = File.join(@runtime,'graphics/.dxmt-update.lock'); File.unlink(lock) if File.exist?(lock); before = snapshot
+    result = updater(probe: -> { :busy }).repair
+    assert_nil result['rebuild']; assert_equal before, snapshot, 'busy: nothing restored'
+    result = updater(trusted: false).repair
+    assert_nil result['rebuild']; assert_equal before, snapshot, 'untrusted bundle: no lock file, no rename'
+    graphics = File.join(@runtime,'graphics'); real = graphics + '-real'; File.rename(graphics, real); File.symlink(real, graphics)
+    updater(extract: ->(*) { raise IOError }).repair
+    File.unlink(graphics); File.rename(real, graphics)
+    contents = ->(rows) { rows.map { |path, mode, _, _, data| [path, mode, data] } } # the test's own renames change times
+    assert_equal contents.(before), contents.(snapshot), 'linked graphics folder: nothing restored through it'
+  end
+  def test_killed_rebuild_after_materialize_never_restores_a_dangling_link
+    %i[after_object after_engine_link before_switch].each do |point|
+      teardown; setup
+      apply; BREAKERS['installed_version_newer'].call(self); link = File.readlink(File.join(@runtime,'graphics/current-dxmt')); active = current
+      kill_repair_at(point)
+      result = updater(extract: ->(*) { raise IOError }).repair
+      assert File.exist?(File.join(@runtime,'graphics/current-dxmt')), "#{point}: current-dxmt must resolve (#{result})"
+      assert_equal ['rolled_back', link], [result['rebuild'], File.readlink(File.join(@runtime,'graphics/current-dxmt'))], point.to_s
+      assert_equal active, current; assert_equal 'installed_version_newer', apply['reason'], point.to_s
+    end
+  end
+  def test_superseded_set_is_not_reported_as_a_rollback
+    apply; BREAKERS['current_link_type_unknown'].call(self); kill_repair_at(:rebuild_retired)
+    assert_equal 'ok', apply['status'] # a launch installs fresh; the killed run's journal remains
+    configure('B'); before = snapshot
+    bad = ->(_, target) { FileUtils.cp_r(@payload, File.join(target,'dxmt')); File.write(File.join(target,'dxmt/x86_64-unix/winemetal.so'),'corrupt') }
+    result = updater(extract: bad).repair # candidate_verification_failed: not rebuilt
+    assert_equal 'candidate_verification_failed', result['reason']
+    assert_nil result['rebuild'], result.inspect
+    assert File.symlink?(File.join(@runtime,'graphics/current-dxmt')) && File.exist?(File.join(@runtime,'graphics/current-dxmt'))
+    assert_equal 1, retired_sets.size, 'the superseded set is left as it is'
+  end
+  def test_successful_repair_with_nothing_to_change_waits_for_idle_before_pruning
+    apply; BREAKERS['current_link_type_unknown'].call(self); kill_repair_at(:rebuild_retired)
+    assert_equal 'ok', apply['status']; sets = retired_sets
+    assert_equal 'ok', updater(probe: -> { :busy }).repair['status']
+    assert_equal sets, retired_sets, 'busy: nothing pruned'
+  end
+  def test_unusable_journal_never_crashes_repair
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    set = File.join(@runtime,'graphics/.dxmt-retired-3333333333333333'); FileUtils.mkdir_p(File.join(set,'.moves.json'))
+    result = updater(extract: ->(*) { raise IOError }).repair
+    assert_kind_of Hash, result; assert_equal 'deferred', result['status']
+    File.write(File.join(@runtime,'graphics/.dxmt-retired-4444444444444444.tmp'), '') # not a set
+    assert File.directory?(set), 'a set with an unusable journal is left alone'
+  end
+  def test_oversized_version_records_fall_through
+    apply; root = current; receipt = File.join(root, CyderGraphicsUpdate::RECEIPT)
+    File.write(File.join(root, '.cyder-graphics-version'), "0.81\n")
+    File.open(receipt, 'w') { |f| f.write(' ' * (9 * 1024 * 1024)) }
+    assert_equal '0.81', updater.active_version(root)
+  end
+  def test_linked_prefix_folders_are_never_followed
+    real = File.join(@temp, 'drive_c-real'); FileUtils.mv(File.join(@prefix,'drive_c'), real); File.symlink(real, File.join(@prefix,'drive_c'))
+    assert_empty updater.prefix_dirs
+    File.unlink(File.join(@prefix,'drive_c')); FileUtils.mv(real, File.join(@prefix,'drive_c'))
+    windows = File.join(@prefix,'drive_c/windows'); FileUtils.mv(windows, real); File.symlink(real, windows)
+    assert_empty updater.prefix_dirs
   end
   def test_rollback_is_not_claimed_when_restoring_fails
     apply; BREAKERS['current_link_type_unknown'].call(self)
     update = updater(extract: ->(*) { raise IOError })
-    update.define_singleton_method(:restore_retired) { false }
+    failed = false # the first restore rename fails once
+    update.define_singleton_method(:place) { |from, to| failed ? super(from, to) : (failed = true; raise Errno::EACCES) }
     result = update.repair
     assert_equal ['deferred', 'restore_incomplete'], result.values_at('status', 'rebuild')
     assert_equal 1, retired_sets.size, 'the retired install stays for the next repair'
+    assert File.exist?(File.join(retired_sets.first, '.moves.json')), 'with its journal'
     assert_equal 'rolled_back', updater(extract: ->(*) { raise IOError }).repair['rebuild'], 'the next failing repair restores it'
     assert File.directory?(File.join(@runtime,'graphics/current-dxmt')); assert_empty retired_sets
   end
