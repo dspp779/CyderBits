@@ -156,7 +156,10 @@ enum CyderGraphicsRuntime {
     static func wineServersState(root: String = "/private/tmp/.wine-\(getuid())") -> (state: State, reason: String) {
         var info = stat()
         if lstat(root, &info) != 0 { return errno == ENOENT ? (.idle, "") : (.unknown, "namespace_root_unreadable") }
-        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return (.unknown, "namespace_root_invalid") }
+        // Same rule as Wine's create_server_dir and CyderEnvironmentProbe.inspectNamespace.
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+            return (.unknown, "namespace_root_invalid")
+        }
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return (.unknown, "namespace_root_unreadable") }
         for name in names.sorted() where name.hasPrefix("server-") {
             let directory = root + "/" + name

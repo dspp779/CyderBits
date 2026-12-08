@@ -186,6 +186,7 @@ s.close(); os.unlink(d+'/socket')
 os.chmod(d,0o755); assert state()=='unknown namespace_invalid', state(); os.chmod(d,0o700)
 os.unlink(d+'/lock'); os.mkdir(d+'/lock'); assert state().startswith('unknown namespace_lock'), state(); os.rmdir(d+'/lock')
 os.chmod(root,0o000); assert state()=='unknown namespace_root_unreadable', state(); os.chmod(root,0o700)
+os.chmod(root,0o755); assert state()=='unknown namespace_root_invalid', state(); os.chmod(root,0o700)   # Wine requires 0700
 shutil.rmtree(root); open(root,'w').close(); assert state()=='unknown namespace_root_invalid', state(); os.unlink(root)
 print('PASS: namespace proof: no root, empty, crash leftovers and killed holders are idle; held lock or listening socket is busy; unreadable or invalid is unknown')
 PYNS

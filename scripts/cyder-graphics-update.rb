@@ -189,9 +189,11 @@ class CyderGraphicsUpdate
   end
   def apply
     deferred('engine_outside_managed_runtime') unless @engine.start_with?(File.join(@runtime, 'Engines') + '/')
+    @bundle_verified = false
     @manifest = manifest; @source = @manifest.fetch('source')
     key = @source.fetch('installKey'); display = @source.fetch('displayVersion')
     deferred('invalid_install_identity') unless @source['component'] == 'dxmt' && key.match(/\A[0-9.]+-[0-9a-f]{64}\z/)
+    @bundle_verified = true # trust, manifest and identity passed; later faults are local or payload
     @base = File.join(@runtime, 'graphics/dxmt'); @current = File.join(@runtime, 'graphics/current-dxmt')
     ['graphics', 'graphics/dxmt'].each do |relative|
       directory = File.join(@runtime, relative)
@@ -251,9 +253,14 @@ class CyderGraphicsUpdate
   def repair
     first = apply
     return first unless first['status'] == 'deferred' && REBUILDABLE.include?(first['reason'])
+    # Never move an install aside for a bundle that would fail the same way: publisher trust,
+    # manifest read and parse errors share verification_or_io_unknown with local I/O faults.
+    return first unless @bundle_verified
     graphics = File.join(@runtime, 'graphics')
-    return first if File.symlink?(graphics) || !File.directory?(graphics) # shared with DXVK: not ours
+    # Shared with DXVK: a link or a non-folder there is not ours to move. A missing one is created.
+    return first if File.symlink?(graphics) || (File.exist?(graphics) && !File.directory?(graphics))
     deferred('global_scope_required') unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
+    Dir.mkdir(graphics, 0755) unless File.directory?(graphics)
     moves = []
     File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
       deferred('another_graphics_update') unless lock.flock(File::LOCK_EX | File::LOCK_NB)
@@ -265,8 +272,10 @@ class CyderGraphicsUpdate
       items << [link, link + '.retired-' + SecureRandom.hex(8)] if File.directory?(File.join(@engine, 'lib')) && !File.symlink?(File.join(@engine, 'lib'))
       prefix_dirs.each do |directory|
         destination = File.join(directory, 'winemetal.dll')
-        # Only an entry the updater cannot replace (a link or folder); a regular file is re-verified.
-        next unless File.symlink?(destination) || (File.exist?(destination) && !File.file?(destination))
+        # Only an entry the updater cannot replace (a link, a folder, or a file it cannot read);
+        # a readable regular file is re-verified and replaced by the normal update.
+        next unless File.symlink?(destination) || (File.exist?(destination) && !File.file?(destination)) ||
+                    (File.file?(destination) && !File.readable?(destination))
         items << [destination, destination + '.retired-' + SecureRandom.hex(8)]
       end
       items.each do |from, to|
@@ -298,7 +307,9 @@ class CyderGraphicsUpdate
       path = File.join(graphics, name)
       next if path == except
       begin
-        FileUtils.chmod_R('u+rwx', path) # retired files may be the unreadable ones that caused the rebuild
+        # Retired files may be the unreadable ones that caused the rebuild. force: a retired dangling
+        # link (current-dxmt, dxmt) must not stop the removal below.
+        FileUtils.chmod_R('u+rwx', path, force: true)
         FileUtils.remove_entry_secure(path)
       rescue SystemCallError
         nil

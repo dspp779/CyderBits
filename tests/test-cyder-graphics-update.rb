@@ -279,7 +279,11 @@ class GraphicsUpdateTest < Minitest::Test
     'linked_install_directory' => ->(t) { b = File.join(t.runtime_dir,'graphics/dxmt'); FileUtils.mv(b, b + '-real'); File.symlink(b + '-real', b) },
     'prefix_file_type_unknown' => ->(t) { d = File.join(t.prefix_dir,'drive_c/windows/system32/winemetal.dll'); File.unlink(d); Dir.mkdir(d) },
     'installed_verification_unknown' => ->(t) { File.chmod(0, File.join(t.current,'x86_64-unix/winemetal.so')) },
+    'unexpected_graphics_link_type' => ->(t) { l = File.join(t.engine_dir,'lib/dxmt'); File.unlink(l); Dir.mkdir(l) },
+    # An unreadable regular prefix copy: the updater cannot compare it, so Repair retires it.
+    'verification_or_io_unknown' => ->(t) { File.chmod(0, File.join(t.prefix_dir,'drive_c/windows/system32/winemetal.dll')) },
   }
+  def engine_dir; @engine; end
   def runtime_dir; @runtime; end
   def temp_dir; @temp; end
   def prefix_dir; @prefix; end
@@ -300,6 +304,29 @@ class GraphicsUpdateTest < Minitest::Test
     end
   ensure
     FileUtils.chmod_R('u+rwx', base) if base; FileUtils.rm_rf(base) if base
+  end
+  def test_repair_with_untrusted_bundle_moves_nothing
+    apply; BREAKERS['current_link_type_unknown'].call(self); before = snapshot
+    result = updater(trusted: false).repair
+    assert_equal 'verification_or_io_unknown', result['reason']; assert_nil result['rebuild']
+    assert_equal before, snapshot, 'an untrusted bundle must not retire or lock anything'
+    assert_empty retired_sets
+  end
+  def test_repair_creates_a_missing_graphics_folder
+    apply; FileUtils.rm_rf(File.join(@runtime,'graphics')); reference = fresh_reference
+    BREAKERS['prefix_file_type_unknown'].call(self)
+    assert_equal 'prefix_file_type_unknown', apply['reason']
+    result = updater.repair
+    assert_equal ['ok', 'done'], result.values_at('status', 'rebuild')
+    assert_equal reference, installed_state; assert_settings
+  end
+  def test_repair_prunes_a_retired_set_holding_a_dangling_link
+    apply; old = File.join(@runtime,'graphics/.dxmt-retired-0000000000000000'); Dir.mkdir(old, 0700)
+    File.symlink('dxmt/gone', File.join(old,'current-dxmt'))
+    BREAKERS['current_link_type_unknown'].call(self)
+    assert_equal 'done', updater.repair['rebuild']
+    refute File.exist?(old) || File.symlink?(old), 'older retired set must be pruned'
+    assert_equal 1, retired_sets.size
   end
   def test_repair_keeps_only_the_newest_retired_set
     apply; 2.times { BREAKERS['current_link_type_unknown'].call(self); assert_equal 'done', updater.repair['rebuild'] }
