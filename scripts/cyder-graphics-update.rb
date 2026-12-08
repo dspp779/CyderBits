@@ -263,10 +263,15 @@ class CyderGraphicsUpdate
   # apply again. If that fresh apply does not succeed, the retired items are put back.
   def repair
     first = apply
-    return first unless first['status'] == 'deferred' && REBUILDABLE.include?(first['reason'])
+    if first['status'] == 'ok'
+      # A working install after an earlier killed Repair: its retired set is no longer needed.
+      finish_retired if retired_sets.any?
+      return first
+    end
+    return restore_earlier(first) unless REBUILDABLE.include?(first['reason'])
     # Never move an install aside for a bundle that would fail the same way: publisher trust,
     # manifest read and parse errors share verification_or_io_unknown with local I/O faults.
-    return first unless @bundle_verified
+    return restore_earlier(first) unless @bundle_verified
     graphics = File.join(@runtime, 'graphics')
     # Shared with DXVK: a link or a non-folder there is not ours to move. A missing one is created.
     return first if File.symlink?(graphics) || (File.exist?(graphics) && !File.directory?(graphics))
@@ -313,6 +318,13 @@ class CyderGraphicsUpdate
      'previousReason' => first && first['reason']}.compact
   end
   JOURNAL = '.moves.json'.freeze
+  # A Repair that does not rebuild (its apply deferred for another reason) still puts back what an
+  # earlier killed Repair moved aside: otherwise current-dxmt stays missing until a rebuild works.
+  def restore_earlier(result)
+    return result unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
+    return result unless retired_sets.any? { |set| read_journal(set) }
+    result.merge('rebuild' => rollback_label)
+  end
   def retired_sets
     graphics = File.join(@runtime, 'graphics')
     Dir.children(graphics).grep(/\A\.dxmt-retired-/).map { |name| File.join(graphics, name) }
@@ -375,6 +387,7 @@ class CyderGraphicsUpdate
   # Where something newer is in place, the retired copy is kept for inspection. False when a rename
   # failed or the lock was busy: the caller must not claim a rollback.
   def restore_retired
+    complete = true
     File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
       return false unless lock.flock(File::LOCK_EX | File::LOCK_NB)
       retired_sets.sort_by { |set| [File.lstat(set).mtime, set == @retired ? 1 : 0] }.reverse_each do |set|
@@ -382,14 +395,18 @@ class CyderGraphicsUpdate
           moves.reverse_each do |from, to|
             next unless File.exist?(to) || File.symlink?(to)
             Dir.rmdir(from) if File.directory?(from) && !File.symlink?(from) && Dir.empty?(from)
-            File.rename(to, from) unless File.exist?(from) || File.symlink?(from)
+            if File.exist?(from) || File.symlink?(from)
+              complete = false if set == @retired # this run's own place must be free after its failed apply
+            else
+              File.rename(to, from)
+            end
           end
           File.unlink(File.join(set, JOURNAL)) if moves.none? { |_, to| File.exist?(to) || File.symlink?(to) }
         end
         Dir.rmdir(set) if Dir.empty?(set)
       end
     end
-    true
+    complete
   rescue SystemCallError
     false # the retired copies and their journals stay for the next repair
   end

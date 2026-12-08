@@ -399,6 +399,30 @@ class GraphicsUpdateTest < Minitest::Test
     assert_equal 'installed_version_newer', apply['reason'], 'back to the state before the killed repair'
     assert_equal 'done', updater.repair['rebuild']
   end
+  def test_killed_repair_is_restored_when_the_next_repair_cannot_rebuild
+    apply; BREAKERS['installed_version_newer'].call(self); link = File.readlink(File.join(@runtime,'graphics/current-dxmt'))
+    pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == :rebuild_retired }).repair; exit!(0) }
+    Process.wait(pid); assert_equal 9, $?.exitstatus
+    bad = ->(_, target) { FileUtils.cp_r(@payload, File.join(target,'dxmt')); File.write(File.join(target,'dxmt/x86_64-unix/winemetal.so'),'corrupt') }
+    result = updater(extract: bad).repair # candidate_verification_failed: not a rebuild reason
+    assert_equal ['candidate_verification_failed', 'rolled_back'], result.values_at('reason', 'rebuild')
+    assert_equal link, File.readlink(File.join(@runtime,'graphics/current-dxmt')); assert_empty retired_sets
+    assert_equal 'installed_version_newer', apply['reason']
+  end
+  def test_rebuild_failing_after_materialize_restores_a_working_install
+    apply; BREAKERS['installed_version_newer'].call(self); before = installed_state
+    result = updater(fault: ->(p) { raise IOError if p == :before_switch }).repair
+    assert_equal 'rolled_back', result['rebuild']
+    assert File.exist?(File.join(@runtime,'graphics/current-dxmt')), 'current-dxmt must resolve after a rollback'
+    assert_equal before, installed_state; assert_empty retired_sets
+  end
+  def test_successful_repair_clears_sets_left_by_a_killed_repair
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == :rebuild_retired }).repair; exit!(0) }
+    Process.wait(pid); assert_equal 1, retired_sets.size
+    assert_equal 'ok', apply['status'] # a launch installs fresh
+    assert_equal 'ok', updater.repair['status']; assert_empty retired_sets
+  end
   def test_rollback_is_not_claimed_when_restoring_fails
     apply; BREAKERS['current_link_type_unknown'].call(self)
     update = updater(extract: ->(*) { raise IOError })
