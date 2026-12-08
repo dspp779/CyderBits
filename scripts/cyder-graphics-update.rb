@@ -117,24 +117,35 @@ class CyderGraphicsUpdate
     deferred('current_link_outside_managed_runtime') unless target.start_with?(@base + '/') && File.realpath(@base) == @base
     target
   end
-  # nil when missing, torn (power loss before the data reached disk) or not an object.
+  # nil when missing, unreadable, torn (power loss before the data reached disk) or not an object.
   def read_receipt(root)
     path = File.join(root, RECEIPT)
     return nil unless File.file?(path) && !File.symlink?(path)
     value = JSON.parse(C.read_small(path))
     value.is_a?(Hash) ? value : nil
-  rescue JSON::ParserError, EncodingError
+  rescue SystemCallError, JSON::ParserError, EncodingError
     nil
   end
-  # A torn receipt falls through to the older version records; nil only when none is readable.
+  # Version records in priority order, each read only if the ones before it give nothing and each
+  # failing on its own: an unreadable or torn record falls through to the next. nil when none is
+  # readable, which means replace; a readable newer version still blocks a downgrade.
   def active_version(root)
-    receipt = read_receipt(root)
-    candidates = [receipt && receipt['displayVersion']]
-    marker = File.join(root, '.cyder-graphics-version')
-    candidates << C.read_small(marker).b.strip[/\A\d+(?:\.\d+)*/] if File.file?(marker) && !File.symlink?(marker)
-    version = File.join(root, 'version')
-    candidates << C.read_small(version).b[/\b(?:v)?(\d+(?:\.\d+)+)/, 1] if File.file?(version) && !File.symlink?(version)
-    candidates.find { |value| value.is_a?(String) && value.match?(VERSION) }
+    records = [
+      -> { receipt = read_receipt(root); receipt && receipt['displayVersion'] },
+      -> { version_record(File.join(root, '.cyder-graphics-version')) { |text| text.strip[/\A\d+(?:\.\d+)*/] } },
+      -> { version_record(File.join(root, 'version')) { |text| text[/\b(?:v)?(\d+(?:\.\d+)+)/, 1] } },
+    ]
+    records.each do |record|
+      value = record.call
+      return value if value.is_a?(String) && value.match?(VERSION)
+    end
+    nil
+  end
+  def version_record(path)
+    return nil unless File.file?(path) && !File.symlink?(path)
+    yield C.read_small(path).b
+  rescue SystemCallError, EncodingError
+    nil
   end
   def extract(archive, staging)
     return @extract_input.call(archive, staging) if @extract_input
@@ -278,26 +289,67 @@ class CyderGraphicsUpdate
                     (File.file?(destination) && !File.readable?(destination))
         items << [destination, destination + '.retired-' + SecureRandom.hex(8)]
       end
+      items.select! { |from, _| File.exist?(from) || File.symlink?(from) }
+      # The journal lists every move before the first one, so a later run can put back what a
+      # killed run moved: this run's own list lives only in memory.
+      write_journal(retired, items)
       items.each do |from, to|
-        next unless File.exist?(from) || File.symlink?(from)
         fault(:rebuild_retire)
-        File.rename(from, to); moves << [from, to]
+        File.rename(from, to)
       end
       fault(:rebuild_retired)
     end
     second = apply
     if second['status'] == 'ok'
-      prune_retired(except: File.dirname(moves.find { |from, _| from.start_with?(graphics + '/') }&.last.to_s))
+      finish_retired
       return second.merge('rebuild' => 'done', 'previousReason' => first['reason'])
     end
-    restore_retired(moves || [])
-    second.merge('rebuild' => 'rolled_back', 'previousReason' => first['reason']) # strings only: Swift parses [String: String]
+    second.merge('rebuild' => rollback_label, 'previousReason' => first['reason']) # strings only: Swift parses [String: String]
   rescue Deferred => e
-    restore_retired(moves) if moves && (!moves.empty? || @retired)
-    {'status' => 'deferred', 'reason' => e.message, 'evidence' => e.evidence, 'previousReason' => first && first['reason']}.compact
+    {'status' => 'deferred', 'reason' => e.message, 'evidence' => e.evidence, 'rebuild' => @retired && rollback_label,
+     'previousReason' => first && first['reason']}.compact
   rescue StandardError
-    restore_retired(moves) if moves && (!moves.empty? || @retired)
-    {'status' => 'deferred', 'reason' => 'verification_or_io_unknown', 'previousReason' => first && first['reason']}.compact
+    {'status' => 'deferred', 'reason' => 'verification_or_io_unknown', 'rebuild' => @retired && rollback_label,
+     'previousReason' => first && first['reason']}.compact
+  end
+  JOURNAL = '.moves.json'.freeze
+  def retired_sets
+    graphics = File.join(@runtime, 'graphics')
+    Dir.children(graphics).grep(/\A\.dxmt-retired-/).map { |name| File.join(graphics, name) }
+       .select { |path| File.directory?(path) && !File.symlink?(path) }
+  rescue SystemCallError
+    []
+  end
+  def write_journal(retired, moves)
+    path = File.join(retired, JOURNAL); temporary = path + '.new'
+    File.open(temporary, File::WRONLY | File::CREAT | File::EXCL, 0600) { |file| file.write(JSON.generate(moves)); file.fsync }
+    File.rename(temporary, path)
+  end
+  # nil when the set has no readable journal (finished, or killed before writing it: nothing moved).
+  def read_journal(retired)
+    value = JSON.parse(C.read_small(File.join(retired, JOURNAL)))
+    return nil unless value.is_a?(Array) && value.all? { |pair| pair.is_a?(Array) && pair.size == 2 && pair.all?(String) }
+    # Only moves this updater makes: out of the managed runtime, the engine link or a prefix copy.
+    graphics = File.join(@runtime, 'graphics')
+    inside = ['current-dxmt', 'dxmt', *MARKERS].map { |name| [File.join(graphics, name), File.join(retired, name)] }
+    beside = [File.join(@engine, 'lib/dxmt'), *prefix_dirs.map { |d| File.join(d, 'winemetal.dll') }]
+    ok = value.all? do |from, to|
+      inside.include?([from, to]) || (beside.include?(from) && to.match?(/\A#{Regexp.escape(from)}\.retired-[0-9a-f]{16}\z/))
+    end
+    ok ? value : nil
+  rescue SystemCallError, JSON::ParserError, EncodingError
+    nil
+  end
+  # After a successful fresh install: no set is to be restored any more. Then remove all but this
+  # run's set, best-effort.
+  def finish_retired
+    retired_sets.each { |set| File.unlink(File.join(set, JOURNAL)) rescue nil }
+    prune_retired(except: @retired)
+  end
+  # A failed rebuild puts back every journaled move, newest set first, wherever the failed apply
+  # left the place free. 'rolled_back' only if every journaled item is back.
+  def rollback_label
+    restore_retired ? 'rolled_back' : 'restore_incomplete'
   end
   # Only after a successful fresh install, and best-effort: an older set may be the only copy left
   # by a repair that was killed after retiring, so it must outlive any failed attempt.
@@ -319,21 +371,27 @@ class CyderGraphicsUpdate
     nil
   end
   # Put retired items back where the failed fresh apply left the place free (absent or an empty
-  # folder it created). Anything else there is newer and stays; the retired copy is kept.
-  def restore_retired(moves)
+  # folder it created), for this run's set and for sets left by earlier killed runs, newest first.
+  # Where something newer is in place, the retired copy is kept for inspection. False when a rename
+  # failed or the lock was busy: the caller must not claim a rollback.
+  def restore_retired
     File.open(lock_path, File::RDWR | File::CREAT | File::NOFOLLOW, 0600) do |lock|
-      return unless lock.flock(File::LOCK_EX | File::LOCK_NB)
-      moves.reverse_each do |from, to|
-        next unless File.exist?(to) || File.symlink?(to)
-        if File.directory?(from) && !File.symlink?(from) && Dir.empty?(from)
-          Dir.rmdir(from)
+      return false unless lock.flock(File::LOCK_EX | File::LOCK_NB)
+      retired_sets.sort_by { |set| [File.lstat(set).mtime, set == @retired ? 1 : 0] }.reverse_each do |set|
+        if (moves = read_journal(set))
+          moves.reverse_each do |from, to|
+            next unless File.exist?(to) || File.symlink?(to)
+            Dir.rmdir(from) if File.directory?(from) && !File.symlink?(from) && Dir.empty?(from)
+            File.rename(to, from) unless File.exist?(from) || File.symlink?(from)
+          end
+          File.unlink(File.join(set, JOURNAL)) if moves.none? { |_, to| File.exist?(to) || File.symlink?(to) }
         end
-        File.rename(to, from) unless File.exist?(from) || File.symlink?(from)
+        Dir.rmdir(set) if Dir.empty?(set)
       end
-      Dir.rmdir(@retired) if @retired && File.directory?(@retired) && Dir.empty?(@retired)
     end
+    true
   rescue SystemCallError
-    nil # the retired copies stay in place for the next repair
+    false # the retired copies and their journals stay for the next repair
   end
   # Read-only: what this run must change. No mutation if the current scan is unknown.
   def plan(key, display)

@@ -45,4 +45,23 @@ dev="$(run_provision)"
 assert_contains "$dev" "payload dxvk" "development provision unpacks DXVK"
 assert_contains "$dev" "payload dxmt" "development provision unpacks DXMT itself"
 
+# A failed payload unpack fails provisioning even from a conditional caller (Repair, reset and
+# bootstrap run it inside if/||, where set -e is off) and never reaches graphics-winemetal.
+cyder_install_graphics_payload() { printf 'payload %s\n' "$3" >>"$CALLS"; [[ "$3" != "$FAIL_PAYLOAD" ]] || return 23; }
+for signing in signed dev; do
+  if [[ "$signing" == signed ]]; then
+    cyder_graphics_app_resources() { printf '%s\n' "$TMP/Cyder.app/Contents/Resources"; }
+    payloads="dxvk"
+  else
+    cyder_graphics_app_resources() { return 0; }
+    payloads="dxvk dxmt"
+  fi
+  for FAIL_PAYLOAD in $payloads; do
+    : >"$CALLS"; status=0
+    if cyder_provision_prefix_baseline /tmp/fake-wine /tmp/fake-engine "$TMP/prefix" 2>/dev/null; then status=0; else status=$?; fi
+    assert_eq "$status" "23" "$signing provision must fail when the $FAIL_PAYLOAD unpack fails"
+    assert_not_contains "$(cat "$CALLS")" "winemetal" "$signing: a failed $FAIL_PAYLOAD unpack must stop before graphics-winemetal"
+  done
+done
+
 echo "PASS test-cyder-provision-graphics"

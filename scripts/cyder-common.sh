@@ -2271,13 +2271,15 @@ cyder_provision_prefix_baseline() {
         set -euo pipefail
         source_dir="$(cyder_graphics_source_dir)"
         runtime_root="${CYDER_RUNTIME_ROOT:-$HOME/.cyder/runtime}"
-        cyder_install_graphics_payload "$source_dir" "$runtime_root" dxvk
+        # Explicit status checks: callers run provisioning inside `if`/`||`, where bash ignores
+        # set -e even in this subshell, and the step below can be skipped in a signed app.
+        cyder_install_graphics_payload "$source_dir" "$runtime_root" dxvk || exit $?
         # Signed apps install DXMT only through cyder-graphics-update.rb (graphics-winemetal
         # below), which holds the update lock and proves the Mac idle first. Unpacking it here
         # too would move current-dxmt unlocked, beside wineboot, even when that update defers.
         if ! declare -F cyder_graphics_app_resources >/dev/null 2>&1 ||
            [[ -z "$(cyder_graphics_app_resources)" ]]; then
-          cyder_install_graphics_payload "$source_dir" "$runtime_root" dxmt
+          cyder_install_graphics_payload "$source_dir" "$runtime_root" dxmt || exit $?
         fi
       ) >"$gfx_payload_log" 2>&1
       status=$?

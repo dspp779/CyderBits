@@ -258,6 +258,23 @@ class GraphicsUpdateTest < Minitest::Test
     assert_nil updater.active_version(root)
     assert_equal 'ok', apply['status']; refute_equal root, current
   end
+  def test_unreadable_version_records_fall_through_in_order
+    apply; root = current; receipt = File.join(root, CyderGraphicsUpdate::RECEIPT)
+    marker = File.join(root, '.cyder-graphics-version'); File.write(marker, "0.81\n")
+    File.chmod(0, receipt)
+    assert_equal '0.81', updater.active_version(root), 'unreadable receipt falls through to the marker'
+    assert_equal 'installed_version_newer', apply['reason'], 'a readable newer record still blocks a downgrade'
+    File.chmod(0644, receipt); File.chmod(0, marker)
+    assert_equal '0.80', updater.active_version(root), 'a valid receipt is used without reading the marker'
+    File.chmod(0644, marker); File.write(marker, "0.80\n"); File.chmod(0, receipt)
+    assert_equal 'ok', apply['status'], 'reviewer case: mode-000 receipt, readable legacy record'
+    File.chmod(0, marker); File.write(File.join(root, 'version'), 'no version here') # a payload file: scan sees a mismatch
+    assert_nil updater.active_version(root)
+    r = apply; assert_equal 'ok', r['status'], "no readable record means replace: #{r}"
+    refute_equal root, current; assert_settings
+  ensure
+    FileUtils.chmod_R('u+rw', root) if root && File.exist?(root)
+  end
   def retired_sets; Dir.glob(File.join(@runtime,'graphics/.dxmt-retired-*')); end
   def fresh_reference
     Dir.mktmpdir do |clean|
@@ -363,23 +380,42 @@ class GraphicsUpdateTest < Minitest::Test
     assert_equal ['process_inventory_unknown', 'pid=7 name=bin path_errno=2 image_unreadable'], result.values_at('reason', 'evidence')
     assert result.values.all?(String)
   end
-  def test_killed_repair_keeps_old_install_through_a_failing_next_repair_and_launch
-    apply; BREAKERS['current_link_type_unknown'].call(self)
+  def test_killed_repair_is_restored_by_a_failing_next_repair
+    apply; BREAKERS['installed_version_newer'].call(self); active = current; link = File.readlink(File.join(@runtime,'graphics/current-dxmt'))
     pid = fork { $stderr.reopen(File::NULL); updater(fault: ->(p) { exit!(9) if p == :rebuild_retired }).repair; exit!(0) }
     Process.wait(pid); assert_equal 9, $?.exitstatus
     assert_equal 1, retired_sets.size
-    old = retired_sets.first
+    refute File.symlink?(File.join(@runtime,'graphics/current-dxmt')), 'the killed run retired the active install'
     # The next launch runs plain apply: it must work or defer, never crash.
     launch = apply(extract: ->(*) { raise IOError })
     assert_includes %w[ok deferred], launch['status']
     refute_equal 'invalid_or_unavailable_update', launch['reason']
-    configure('B')
     failing = updater(extract: ->(*) { raise IOError }).repair
-    assert_equal 'deferred', failing['status']
-    assert File.directory?(old), 'the only copy of the old install must survive a failing repair'
-    assert_equal [old], retired_sets, 'a failed rebuild leaves no empty retired set behind'
-    assert_equal 'ok', updater.repair['status']; assert_equal '64 B', bytes
-    assert File.directory?(old), 'kept until a later rebuild succeeds'
+    assert_equal ['deferred', 'rolled_back'], failing.values_at('status', 'rebuild'), failing.inspect
+    assert_equal link, File.readlink(File.join(@runtime,'graphics/current-dxmt')), 'the killed run\'s install must be put back'
+    assert_equal active, current; assert File.symlink?(File.join(@engine,'lib/dxmt'))
+    assert_empty retired_sets, 'fully restored sets are removed'
+    assert_equal '64 A', bytes; assert_settings
+    assert_equal 'installed_version_newer', apply['reason'], 'back to the state before the killed repair'
+    assert_equal 'done', updater.repair['rebuild']
+  end
+  def test_rollback_is_not_claimed_when_restoring_fails
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    update = updater(extract: ->(*) { raise IOError })
+    update.define_singleton_method(:restore_retired) { false }
+    result = update.repair
+    assert_equal ['deferred', 'restore_incomplete'], result.values_at('status', 'rebuild')
+    assert_equal 1, retired_sets.size, 'the retired install stays for the next repair'
+    assert_equal 'rolled_back', updater(extract: ->(*) { raise IOError }).repair['rebuild'], 'the next failing repair restores it'
+    assert File.directory?(File.join(@runtime,'graphics/current-dxmt')); assert_empty retired_sets
+  end
+  def test_journal_outside_the_managed_places_is_ignored
+    apply; set = File.join(@runtime,'graphics/.dxmt-retired-1111111111111111'); Dir.mkdir(set, 0700)
+    victim = File.join(@temp,'elsewhere'); File.write(File.join(set,'x'), 'retired')
+    File.write(File.join(set,'.moves.json'), JSON.generate([[victim, File.join(set,'x')]]))
+    BREAKERS['current_link_type_unknown'].call(self)
+    updater(extract: ->(*) { raise IOError }).repair
+    refute File.exist?(victim), 'a journal may only restore into the runtime, engine link or prefix copies'
   end
   def test_cli_dispatches_repair_only_with_the_flag
     script = File.expand_path('../scripts/cyder-graphics-update.rb', __dir__)
