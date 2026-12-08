@@ -491,6 +491,26 @@ class GraphicsUpdateTest < Minitest::Test
     windows = File.join(@prefix,'drive_c/windows'); FileUtils.mv(windows, real); File.symlink(real, windows)
     assert_empty updater.prefix_dirs
   end
+  def test_own_rollback_happens_even_when_the_second_trust_check_fails
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    update = updater; calls = 0; manifest = @manifest
+    update.instance_variable_set(:@manifest_input, nil)
+    update.define_singleton_method(:manifest) { (calls += 1) == 1 ? manifest : raise(CyderIntegrity::Unknown, 'Expired') }
+    ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] = '1'
+    result = update.repair
+    assert_equal ['deferred', 'rolled_back'], result.values_at('status', 'rebuild'), result.inspect
+    assert File.directory?(File.join(@runtime,'graphics/current-dxmt')), 'this run\'s retired install is back'
+    assert_empty retired_sets
+  ensure
+    ENV.delete('CYDER_EXECUTION_RUNTIME_MUTATION')
+  end
+  def test_own_set_with_an_unusable_journal_is_not_a_rollback
+    apply; BREAKERS['current_link_type_unknown'].call(self)
+    update = updater(extract: ->(*) { raise IOError })
+    update.define_singleton_method(:read_journal) { |set| set == @retired ? nil : super(set) }
+    assert_equal 'restore_incomplete', update.repair['rebuild']
+    assert_equal 1, retired_sets.size
+  end
   def test_rollback_is_not_claimed_when_restoring_fails
     apply; BREAKERS['current_link_type_unknown'].call(self)
     update = updater(extract: ->(*) { raise IOError })

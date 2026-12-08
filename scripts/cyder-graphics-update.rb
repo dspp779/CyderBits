@@ -321,8 +321,10 @@ class CyderGraphicsUpdate
   # Runs the block only where retiring itself would be allowed: a verified bundle, the global scope,
   # graphics a real folder, the update lock, and (idle: true) proof that no Windows program runs.
   # False when any of them is missing; nothing is changed then.
-  def gated(idle:)
-    return false unless @bundle_verified
+  # bundle: false only for this run's own rollback: the bundle was verified when this run retired,
+  # and a failed second apply resets @bundle_verified.
+  def gated(idle:, bundle: true)
+    return false if bundle && !@bundle_verified
     return false unless ENV['CYDER_EXECUTION_RUNTIME_MUTATION'] == '1' || @manifest_input
     graphics = File.join(@runtime, 'graphics')
     return false unless File.directory?(graphics) && !File.symlink?(graphics)
@@ -349,7 +351,7 @@ class CyderGraphicsUpdate
   # run's moves, made under its idle proof), then earlier killed runs' sets if Windows is idle.
   def rollback_label
     own = nil
-    gated(idle: false) { own = restore_sets([@retired].compact) }
+    gated(idle: false, bundle: false) { own = restore_sets([@retired].compact) }
     return 'restore_incomplete' unless own && own[:ok]
     earlier = nil
     gated(idle: true) { earlier = restore_sets(retired_sets - [@retired]) }
@@ -427,6 +429,7 @@ class CyderGraphicsUpdate
       end
       Dir.rmdir(set) if Dir.empty?(set)
     end
+    ok = false if @retired && sets.include?(@retired) && present?(@retired) # e.g. its journal was unusable
     {restored: restored, ok: ok}
   rescue SystemCallError
     {restored: restored, ok: false} # the retired copies and their journals stay for the next repair
