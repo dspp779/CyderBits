@@ -7,6 +7,20 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
 
 ## [Unreleased]
 
+## [0.15.1] - Unreleased (draft 2026-12-09)
+
+Engine `CX26.3.0-W11-Cyder014` (unchanged); requires macOS 12 or later.
+Notes: [繁中](docs/releases/v0.15.1.md) · [English](docs/releases/v0.15.1.en.md).
+
+### Fixed
+- Intel Macs launch with MoltenVK's MTLHeap off (`MVK_CONFIG_USE_MTLHEAP=0`, unless the user set
+  it). On Intel integrated graphics DXVK drew the game world black; MapleStory Classic now draws
+  correctly on an Intel HD Graphics 630 / macOS 13 (#7, #26, #36).
+- The graphics runtime check names the process it cannot clear and no longer blocks on provably
+  harmless ones; interrupted DXMT updates recover; Repair rebuilds DXMT and restores the old set
+  if the reinstall fails (#34, #35).
+- The game library's 遊戲選項… / 啟動遊戲 / 結束… buttons draw as normal buttons on macOS 12–15.
+
 ## [0.15.0] - 2026-11-22
 
 Engine `CX26.3.0-W11-Cyder014`; requires macOS 12 or later.
@@ -129,7 +143,8 @@ Engine `CX26.3.0-W11-Cyder011`. [Notes](docs/releases/v0.13.0.md).
 
 Older releases: see the release table in [`docs/README.md`](docs/README.md).
 
-[Unreleased]: https://github.com/dspp779/CyderBits/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/dspp779/CyderBits/compare/v0.15.1...HEAD
+[0.15.1]: https://github.com/dspp779/CyderBits/compare/v0.15.0...v0.15.1
 [0.15.0]: https://github.com/dspp779/CyderBits/compare/v0.14.1...v0.15.0
 [0.14.1]: https://github.com/dspp779/CyderBits/compare/v0.14.0...v0.14.1
 [0.14.0]: https://github.com/dspp779/CyderBits/compare/v0.13.2...v0.14.0
