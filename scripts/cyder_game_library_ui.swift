@@ -1876,6 +1876,11 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         selectionTitle.alignment = .right
         selectionTitle.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(selectionTitle)
+        // NSButton() has no bezel style: macOS 26+ treats that as automatic,
+        // older macOS draws a flat square box. Set it explicitly.
+        for button in [selectionOptionsButton, selectionEndButton, selectionLaunchButton] {
+            button.bezelStyle = .rounded
+        }
         selectionRow.setViews([selectionOptionsButton, selectionEndButton, selectionLaunchButton], in: .trailing)
         selectionRow.spacing = 8
         selectionRow.translatesAutoresizingMaskIntoConstraints = false

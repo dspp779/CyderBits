@@ -64,6 +64,7 @@ graphics only from an app it can verify as signed by the Cyder team):
 | A test fails once | Could be load, focus, or a stale assertion | Rerun it alone three times and read the assertion before calling it flaky |
 | Wrong archive ended up in the app | The app bundles every archive in the graphics folder; packers reuse old archives | Keep only what ships in that folder; repack with `--force` after a DXVK change |
 | Someone quotes `1.4.2` / `1.2.10` as a DXVK version | Those are **MoltenVK** versions (0.15.0+ ships only 1.4.2) | DXVK is always 1.10.3; DXMT is upstream 0.80 with a Developer ID signature |
+| A button draws as a flat square box on macOS 12–15 but fine on 26+ | `NSButton()` leaves the bezel style at 0, which only macOS 26+ treats as automatic | Set `bezelStyle` on every button; `tests/test-cyder-button-bezel.sh` checks it |
 | Long build hangs with no output | Checkout under `~/Documents`, `~/Desktop` or `~/Downloads` | Keep checkouts under `~/ogom` |
 
 Fixed product facts: DXVK 2 is not shipped until it passes game testing.
