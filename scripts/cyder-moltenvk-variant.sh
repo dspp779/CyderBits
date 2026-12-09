@@ -179,6 +179,19 @@ cyder_moltenvk_check_minos() {
   fi
 }
 
+# MoltenVK 1.3.0+ places resources in MTLHeap by default; upstream turned
+# that off for AMD GPUs only. On Intel GPUs (HD 630, macOS 13) DXVK then draws
+# the game world black (CyderBits #7 and #26 B5, MoltenVK #2720), and turning
+# it off draws correctly without flicker. Intel Macs get the pre-1.3 default;
+# AMD and NVIDIA Mac 1 GPUs already behave that way. A value set by the user
+# or the game's environment settings wins.
+cyder_apply_moltenvk_host_defaults() {
+  [[ -z "${MVK_CONFIG_USE_MTLHEAP+set}" ]] || return 0
+  declare -F cyder_host_is_apple_silicon >/dev/null 2>&1 || return 0
+  cyder_host_is_apple_silicon && return 0
+  export MVK_CONFIG_USE_MTLHEAP=0
+}
+
 # Call after backend resolution, before spawning Wine. Installation maintenance
 # may still repair the real link on a host using WineD3D or D3DMetal.
 cyder_validate_moltenvk_for_backend() {

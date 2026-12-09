@@ -3921,6 +3921,7 @@ cyder_run_wine_exe() {
     fi
   fi
   cyder_validate_moltenvk_for_backend "$engine_root" "${CYDER_GRAPHICS_BACKEND:-${CX_GRAPHICS_BACKEND:-default}}" || return $?
+  cyder_apply_moltenvk_host_defaults
   engine_version="$(head -n 1 "$engine_root/version" 2>/dev/null || true)"
   if [[ "$capture_log" == 1 && -f "$engine_root/lib/wine/x86_64-windows/ntdll.dll" ]]; then
     ntdll_sha256="$(/usr/bin/shasum -a 256 \
@@ -4144,6 +4145,7 @@ cyder_run_wine_exe() {
     echo "  DXMT_CONFIG=${DXMT_CONFIG:-<unset>}"
     echo "  DXVK_HUD=${DXVK_HUD:-<unset>}"
     echo "  MTL_HUD_ENABLED=${MTL_HUD_ENABLED:-<unset>}"
+    echo "  MVK_CONFIG_USE_MTLHEAP=${MVK_CONFIG_USE_MTLHEAP:-<unset>}"
     echo "  WINEDEBUG=$wine_debug"
     echo "  taskpolicy_available=$([[ -n "$taskpolicy_bin" ]] && echo true || echo false)"
     echo

@@ -192,4 +192,60 @@ assert_not_contains "$ui" 'moltenvkVariant' "settings UI must not offer a Molten
 assert_not_contains "$ui" '1.2.10' "settings UI must not mention MoltenVK 1.2.10"
 
 assert test ! -e "$FAKE/devtool-used"
+# Intel Macs launch with MTLHeap off (black world on Intel GPUs, #26 B5);
+# Apple Silicon keeps MoltenVK's default; a value already set wins.
+mtlheap_after() {
+  ( unset MVK_CONFIG_USE_MTLHEAP
+    [[ "$2" == keep ]] || export MVK_CONFIG_USE_MTLHEAP="$2"
+    CYDER_MOCK_APPLE_SILICON="$1"
+    cyder_apply_moltenvk_host_defaults
+    printf '%s' "${MVK_CONFIG_USE_MTLHEAP-<unset>}" )
+}
+assert_eq "$(mtlheap_after 0 keep)" "0" "Intel Mac must default MTLHeap off"
+assert_eq "$(mtlheap_after 1 keep)" "<unset>" "Apple Silicon must keep the MoltenVK default"
+assert_eq "$(mtlheap_after 0 2)" "2" "a user value must win on Intel Macs"
+assert_eq "$(mtlheap_after 0 "")" "" "an empty user value must be kept"
+assert_eq "$(mtlheap_after 1 0)" "0" "a user value must win on Apple Silicon"
+# The launcher applies it right after the MoltenVK check and logs it.
+grep -A1 'cyder_validate_moltenvk_for_backend "\$engine_root"' "$ROOT/scripts/cyder-common.sh" \
+  | grep -q '^  cyder_apply_moltenvk_host_defaults$' \
+  || { echo "launcher must apply MoltenVK host defaults after validation" >&2; exit 1; }
+grep -q 'MVK_CONFIG_USE_MTLHEAP=\${MVK_CONFIG_USE_MTLHEAP:-<unset>}' "$ROOT/scripts/cyder-common.sh" \
+  || { echo "launch log must record MVK_CONFIG_USE_MTLHEAP" >&2; exit 1; }
+
+# Launch boundary: a fake Wine started by cyder_run_wine_exe must receive the
+# value. A per-game environment value is exported before this call by
+# cyder_prepare_game_launch_settings, so an exported value stands in for it.
+launch_child_mtlheap() {
+  local dir="$FAKE/launch-$1-${2:-unset}"
+  mkdir -p "$dir/engine/bin" "$dir/arch-bin" "$dir/prefix" "$dir/support"
+  printf '#!/bin/bash\n[[ "${1:-}" != -x86_64 ]] || shift\nexec "$@"\n' >"$dir/arch-bin/arch"
+  printf '#!/bin/bash\nprintf "%%s" "${MVK_CONFIG_USE_MTLHEAP-<unset>}" >"$CYDER_TEST_CHILD"\n' >"$dir/engine/bin/wine"
+  chmod +x "$dir/arch-bin/arch" "$dir/engine/bin/wine"
+  touch "$dir/game.exe"
+  env -i HOME="$HOME" PATH="$dir/arch-bin:/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="${TMPDIR:-/tmp}" \
+    ROOT="$ROOT" DIR="$dir" MOCK="$1" USERVAL="${2-}" HASVAL="${2+1}" bash -c '
+      source "$ROOT/scripts/cyder-common.sh"
+      export CYDER_SUPPORT="$DIR/support"
+      cyder_init_paths "$ROOT/scripts"
+      source "$ROOT/scripts/cyder-macos-compat.sh"
+      export CYDER_TEST_CHILD="$DIR/child" CYDER_MOCK_APPLE_SILICON="$MOCK"
+      export CYDER_SHARED_PREFIX="$DIR/prefix" CYDER_GRAPHICS_BACKEND=dxvk
+      export CYDER_CAPTURE_WINE_LOG=1 CYDER_MSYNC=0 CYDER_ESYNC=0 CYDER_POWER_MODE=normal
+      export CYDER_WINE_START_MODE=direct
+      [[ -z "$HASVAL" ]] || export MVK_CONFIG_USE_MTLHEAP="$USERVAL"
+      cyder_ensure_moltenvk_real() { :; }
+      cyder_apply_gptk_launch_environment() { :; }
+      cyder_validate_moltenvk_for_backend() { :; }
+      cyder_apply_scrolling_for_exe() { :; }
+      cyder_run_wine_exe "$DIR/engine/bin/wine" "$DIR/game.exe"
+    ' >/dev/null 2>&1 || true
+  cat "$dir/child" 2>/dev/null || printf 'child-not-started'
+}
+assert_eq "$(launch_child_mtlheap 0)" "0" "Wine on an Intel Mac must start with MTLHeap off"
+assert_eq "$(launch_child_mtlheap 1)" "<unset>" "Wine on Apple Silicon must start with the MoltenVK default"
+assert_eq "$(launch_child_mtlheap 0 2)" "2" "a game environment value must reach Wine on an Intel Mac"
+assert_contains "$(cat "$FAKE/launch-0-unset/support/Logs/last-launch.log")" "MVK_CONFIG_USE_MTLHEAP=0" \
+  "launch log must record the MTLHeap value"
+
 echo "PASS test-cyder-moltenvk-variant"
