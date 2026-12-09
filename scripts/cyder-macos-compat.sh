@@ -53,6 +53,11 @@ cyder_apply_moltenvk_os_floor() {
 
 # `uname -m` is x86_64 inside Rosetta, so it cannot decide the CyderSwift slice.
 cyder_host_is_apple_silicon() {
+  # Tests may force the answer (CYDER_MOCK_APPLE_SILICON=0 or 1).
+  if [[ -n "${CYDER_MOCK_APPLE_SILICON:-}" ]]; then
+    [[ "$CYDER_MOCK_APPLE_SILICON" == 1 ]]
+    return
+  fi
   [[ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || true)" == 1 ]]
 }
 

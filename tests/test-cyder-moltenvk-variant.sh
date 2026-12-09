@@ -192,4 +192,25 @@ assert_not_contains "$ui" 'moltenvkVariant' "settings UI must not offer a Molten
 assert_not_contains "$ui" '1.2.10' "settings UI must not mention MoltenVK 1.2.10"
 
 assert test ! -e "$FAKE/devtool-used"
+# Intel Macs launch with MTLHeap off (black world on Intel GPUs, #26 B5);
+# Apple Silicon keeps MoltenVK's default; a value already set wins.
+mtlheap_after() {
+  ( unset MVK_CONFIG_USE_MTLHEAP
+    [[ "$2" == keep ]] || export MVK_CONFIG_USE_MTLHEAP="$2"
+    CYDER_MOCK_APPLE_SILICON="$1"
+    cyder_apply_moltenvk_host_defaults
+    printf '%s' "${MVK_CONFIG_USE_MTLHEAP-<unset>}" )
+}
+assert_eq "$(mtlheap_after 0 keep)" "0" "Intel Mac must default MTLHeap off"
+assert_eq "$(mtlheap_after 1 keep)" "<unset>" "Apple Silicon must keep the MoltenVK default"
+assert_eq "$(mtlheap_after 0 2)" "2" "a user value must win on Intel Macs"
+assert_eq "$(mtlheap_after 0 "")" "" "an empty user value must be kept"
+assert_eq "$(mtlheap_after 1 0)" "0" "a user value must win on Apple Silicon"
+# The launcher applies it right after the MoltenVK check and logs it.
+grep -A1 'cyder_validate_moltenvk_for_backend "\$engine_root"' "$ROOT/scripts/cyder-common.sh" \
+  | grep -q '^  cyder_apply_moltenvk_host_defaults$' \
+  || { echo "launcher must apply MoltenVK host defaults after validation" >&2; exit 1; }
+grep -q 'MVK_CONFIG_USE_MTLHEAP=\${MVK_CONFIG_USE_MTLHEAP:-<unset>}' "$ROOT/scripts/cyder-common.sh" \
+  || { echo "launch log must record MVK_CONFIG_USE_MTLHEAP" >&2; exit 1; }
+
 echo "PASS test-cyder-moltenvk-variant"

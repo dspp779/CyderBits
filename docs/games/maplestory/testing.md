@@ -131,6 +131,24 @@ Do not run `sample` on the game while measuring: it freezes the game and the HUD
 Change one thing per run (backend, engine patch, cache state) and keep the map,
 channel, character position and FPS cap the same.
 
+## Graphics on an Intel Mac (remote test machine)
+
+Learned in the #26 B5 test (December 2026, MacBookPro14,3, macOS 13.7.4,
+MapleStory Classic, DXVK).
+
+| Trap | Do |
+|---|---|
+| A dual-GPU MacBook Pro renders on the AMD GPU even with `pmset -a gpuswitch 0`; DXVK prefers the discrete adapter | Set the game's environment to `DXVK_FILTER_DEVICE_NAME=Intel` and check `Device name` in `<exe>_d3d11.log` (written to the game folder). A run on the wrong GPU says nothing about the other |
+| `screencapture` over SSH shows only the wallpaper and menu bar (no Screen Recording for the SSH session) | Have the user save screenshots to the Desktop and copy them; `wine-windows` also reports `screen_capture: false` |
+| Swapping the `libMoltenVK.real.dylib` link for an A/B run is undone: every launch points it back at `libMoltenVK-1.4.2.dylib` | Back up the file and copy the control build in under that name; check `MoltenVK version` in `last-launch.log` before counting the run |
+| `otool`/`strings` over SSH on a Mac without Command Line Tools opens an install dialog | Inspect binaries on the development Mac |
+| `last-launch.log` holds the Beanfun session token on its `cmd=` line | Never paste that line; copy only the lines you need |
+
+Result: on the Intel HD 630, MoltenVK 1.4.2 drew the world black and 1.2.10
+drew it but flickered; 1.4.2 with `MVK_CONFIG_USE_MTLHEAP=0` drew it with no
+flicker. Cyder sets that default on Intel Macs
+(`cyder_apply_moltenvk_host_defaults`); a value in the game's environment wins.
+
 ## Exit and clean up
 
 - Exit through the game's own exit dialog; take a screenshot before confirming.
