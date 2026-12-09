@@ -195,7 +195,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private let executableSmoothing = NSPopUpButton()
     private let executableEnvironment = NSTextField()
     private let executableArguments = NSTextField()
-    private let removeExecutableButton = NSButton()
     private var profileRecords: [String: CyderProfileRecord] = [:]
     private var selectedProfileID: String?
     private var profileDrafts: [String: CyderExecutableSettings] = [:]
@@ -1913,7 +1912,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         executableSmoothing.isEnabled = enabled && !environmentBusy
         executableEnvironment.isEnabled = enabled && !environmentBusy
         executableArguments.isEnabled = enabled && !environmentBusy
-        removeExecutableButton.isEnabled = enabled && !environmentBusy
         if !enabled {
             executableSyncMode.selectItem(at: CyderSyncMode.off.rawValue)
             executableRetina.state = .off
