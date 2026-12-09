@@ -7,6 +7,8 @@ enum CyderGraphicsRuntime {
     struct Entry {
         let pid: Int32; let uid: uid_t; let image: String?; let gone: Bool
         var signedOtherPublisherWithMissingImage = false
+        /// Evidence only: kernel short name and the errno that left the image unreadable.
+        var name = ""; var infoError: Int32 = 0; var pathError: Int32 = 0
     }
     struct Identity: Equatable {
         let pid: Int32; let uid: uid_t; let seconds: UInt64; let micros: UInt64
@@ -51,6 +53,8 @@ enum CyderGraphicsRuntime {
     static func unrelatedMissingImage(pid: Int32, before: Identity, pathError: Int32,
                                       readIdentity: (Int32) -> Identity? = identity,
                                       readCode: (Int32) -> CodeIdentity? = liveCode) -> Bool {
+        // Not ESRCH: a live process on a force-ejected volume reports ESRCH, but the kernel has then
+        // also dropped its CDHash/Team blob, so no signature proof is possible for it anyway.
         guard pathError == ENOENT, before.pid == pid, before.uid == getuid(),
               readIdentity(pid) == before, let first = readCode(pid),
               readIdentity(pid) == before, let second = readCode(pid), first == second,
@@ -97,8 +101,10 @@ enum CyderGraphicsRuntime {
             var info = proc_bsdinfo()
             errno = 0
             let count = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.stride))
+            let error = errno
+            let shortName = withUnsafeBytes(of: value.kp_proc.p_comm) { evidenceName($0) }
             if count != MemoryLayout<proc_bsdinfo>.stride {
-                return Entry(pid: pid, uid: getuid(), image: nil, gone: errno == ESRCH)
+                return Entry(pid: pid, uid: getuid(), image: nil, gone: error == ESRCH, name: shortName, infoError: error)
             }
             var bytes = [CChar](repeating: 0, count: 4096)
             errno = 0
@@ -106,25 +112,71 @@ enum CyderGraphicsRuntime {
             let pathError = errno
             let unrelated = length <= 0 && info.pbi_status != SZOMB && unrelatedMissingImage(pid: pid, before: Identity(info), pathError: pathError)
             return Entry(pid: pid, uid: info.pbi_uid, image: length > 0 ? String(cString: bytes) : nil,
-                         gone: info.pbi_status == SZOMB, signedOtherPublisherWithMissingImage: unrelated)
+                         gone: info.pbi_status == SZOMB, signedOtherPublisherWithMissingImage: unrelated,
+                         name: shortName, pathError: length > 0 ? 0 : pathError)
         }
     }
+    static func evidenceName(_ raw: UnsafeRawBufferPointer) -> String {
+        let bytes = raw.prefix { $0 != 0 }.prefix(32)
+        let safe = bytes.map { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || [45, 46, 95].contains($0) ? $0 : 95 }
+        return safe.isEmpty ? "?" : String(decoding: safe, as: UTF8.self)
+    }
     static func classify(_ entries: [Entry]?, engines: String, uid: uid_t = getuid(), targetPrefix: State = .unknown) -> State {
-        guard let entries else { return .unknown }
-        var uncertain = false
+        evaluate(entries, engines: engines, uid: uid, targetPrefix: targetPrefix).state
+    }
+    /// The state plus, when unknown, one bounded evidence line per process that prevented a proof of idle.
+    static func evaluate(_ entries: [Entry]?, engines: String, uid: uid_t = getuid(),
+                         targetPrefix: State = .unknown) -> (state: State, evidence: [String]) {
+        guard let entries else { return (.unknown, ["inventory_unavailable"]) }
+        var evidence: [String] = []
         for entry in entries where entry.uid == uid && !entry.gone {
             guard let image = entry.image else {
                 if entry.signedOtherPublisherWithMissingImage {
-                    if targetPrefix == .busy { return .busy }
+                    if targetPrefix == .busy { return (.busy, []) }
                     if targetPrefix == .idle { continue }
                 }
-                uncertain = true; continue
+                var line = "pid=\(entry.pid) name=\(entry.name.isEmpty ? "?" : entry.name)"
+                if entry.infoError != 0 { line += " info_errno=\(entry.infoError)" }
+                else { line += " path_errno=\(entry.pathError)" }
+                line += entry.signedOtherPublisherWithMissingImage ? " target_prefix_unknown" : " image_unreadable"
+                evidence.append(line); continue
             }
             let name = URL(fileURLWithPath: image).lastPathComponent.lowercased()
             if image.hasPrefix(engines + "/") || name.hasSuffix(".exe") ||
-                ["wine", "wine64", "wineserver", "wineloader", "wine-preloader", "wine64-preloader"].contains(name) { return .busy }
+                ["wine", "wine64", "wineserver", "wineloader", "wine-preloader", "wine64-preloader"].contains(name) { return (.busy, []) }
         }
-        return uncertain ? .unknown : .idle
+        return evidence.isEmpty ? (.idle, []) : (.unknown, Array(evidence.prefix(8)))
+    }
+    /// Every wineserver of this user has a directory under /private/tmp/.wine-UID (engine
+    /// server/request.c). With no live server in any of them, no Wine process can start or make a
+    /// server call; a client whose server died terminates on its next request. A thread of such an
+    /// orphan may still run briefly, which is safe here because the updater replaces files by
+    /// rename and never rewrites a loaded file in place. Directories left by a crash or power loss
+    /// have no lock holder and a refused socket, so they count as empty.
+    static func wineServersState(root: String = "/private/tmp/.wine-\(getuid())") -> (state: State, reason: String) {
+        var info = stat()
+        if lstat(root, &info) != 0 { return errno == ENOENT ? (.idle, "") : (.unknown, "namespace_root_unreadable") }
+        // Same rule as Wine's create_server_dir and CyderEnvironmentProbe.inspectNamespace.
+        guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+            return (.unknown, "namespace_root_invalid")
+        }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: root) else { return (.unknown, "namespace_root_unreadable") }
+        for name in names.sorted() where name.hasPrefix("server-") {
+            let directory = root + "/" + name
+            if lstat(directory, &info) != 0 {
+                if errno == ENOENT { continue } // removed while listing
+                return (.unknown, "namespace_unreadable")
+            }
+            guard info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(), info.st_mode & 0o077 == 0 else {
+                return (.unknown, "namespace_invalid")
+            }
+            switch CyderEnvironmentProbe.serverLiveness(directory: directory) {
+            case .alive: return (.busy, "wineserver_alive")
+            case .empty: continue
+            case .unknown(let reason): return (.unknown, "namespace_" + reason.replacingOccurrences(of: "-", with: "_"))
+            }
+        }
+        return (.idle, "")
     }
     static func prefixState(prefix: String?, server: String?) -> State {
         guard let prefix, prefix.hasPrefix("/"), let server, server.hasPrefix("/") else { return .unknown }
@@ -139,25 +191,51 @@ enum CyderGraphicsRuntime {
     }
     static func probe(engines: String, prefix: String? = nil, server: String? = nil,
                       read: () -> [Entry]? = inventory, pause: () -> Void = { usleep(50_000) },
-                      readPrefix: (String?, String?) -> State = prefixState) -> State {
-        func sample() -> State {
+                      readPrefix: (String?, String?) -> State = prefixState,
+                      readServers: () -> (state: State, reason: String) = { wineServersState() }) -> State {
+        probeWithEvidence(engines: engines, prefix: prefix, server: server, read: read, pause: pause,
+                          readPrefix: readPrefix, readServers: readServers).state
+    }
+    /// For `.idle`, evidence lists processes cleared by the wineserver proof; for `.unknown`, what blocked.
+    static func probeWithEvidence(engines: String, prefix: String? = nil, server: String? = nil,
+                                  read: () -> [Entry]? = inventory, pause: () -> Void = { usleep(50_000) },
+                                  readPrefix: (String?, String?) -> State = prefixState,
+                                  readServers: () -> (state: State, reason: String) = { wineServersState() })
+        -> (state: State, evidence: [String]) {
+        func sample() -> (state: State, evidence: [String]) {
             let entries = read()
             let needsPrefix = entries?.contains { $0.signedOtherPublisherWithMissingImage && !$0.gone && $0.uid == getuid() } == true
-            return classify(entries, engines: engines, targetPrefix: needsPrefix ? readPrefix(prefix, server) : .unknown)
+            let result = evaluate(entries, engines: engines, targetPrefix: needsPrefix ? readPrefix(prefix, server) : .unknown)
+            // Only per-process gaps (image or info unreadable: deleted folder, ejected volume, a process
+            // exiting mid-read) may be cleared, and only by a positive no-wineserver proof. A failed or
+            // truncated inventory is never cleared: it could hide a process that names itself wine.
+            guard result.state == .unknown, entries != nil else { return result }
+            let servers = readServers()
+            switch servers.state {
+            case .idle: return (.idle, result.evidence.map { $0 + " no_live_wineserver" })
+            case .busy: return (.busy, [])
+            case .unknown: return (.unknown, result.evidence + ["namespace " + servers.reason])
+            }
         }
         let first = sample()
-        guard first == .idle else { return first }
+        guard first.state == .idle else { return first }
         pause()
         return sample()
     }
     static func run(arguments: [String]) -> Int32 {
         if [3, 5].contains(arguments.count), arguments[1] == "--graphics-runtime-state",
            arguments.dropFirst(2).allSatisfy({ $0.hasPrefix("/") }) {
-            switch probe(engines: arguments[2], prefix: arguments.count == 5 ? arguments[3] : nil,
-                         server: arguments.count == 5 ? arguments[4] : nil) {
-            case .idle: print("cyder-graphics-v1 idle"); return 10
+            let result = probeWithEvidence(engines: arguments[2], prefix: arguments.count == 5 ? arguments[3] : nil,
+                                           server: arguments.count == 5 ? arguments[4] : nil)
+            switch result.state {
+            case .idle:
+                for line in result.evidence { print("cyder-graphics-v1 cleared " + line) }
+                print("cyder-graphics-v1 idle"); return 10
             case .busy: print("cyder-graphics-v1 busy"); return 0
-            case .unknown: return 75
+            case .unknown:
+                // Evidence for the log only: PID, kernel short name, errno. Never argv, env or paths.
+                for line in result.evidence { print("cyder-graphics-v1 unknown " + line) }
+                return 75
             }
         }
         guard arguments.count == 7, arguments[1] == "--graphics-update-guard",
