@@ -26,6 +26,7 @@ CYDER_REBUILD_PROVISION_CALLS=0
 cyder_provision_prefix_baseline() {
   local wine_bin="$1" engine_root="$2" prefix="$3"
   CYDER_REBUILD_PROVISION_CALLS=$((CYDER_REBUILD_PROVISION_CALLS + 1))
+  CYDER_REBUILD_SEEN_GRAPHICS_REBUILD="$(/usr/bin/env | sed -n 's/^CYDER_GRAPHICS_REBUILD=//p')"
   [[ "${CYDER_REBUILD_TEST_PROVISION_FAIL:-0}" != 1 ]] || return 1
   mkdir -p "$prefix/drive_c/windows/system32"
   printf 'new-prefix\n' >"$prefix/system.reg"
@@ -108,6 +109,8 @@ CYDER_REBUILD_PROVISION_CALLS=0
 cyder_repair_shared_prefix /tmp/fake-wine /tmp/fake-engine
 assert_eq "$CYDER_REBUILD_PROVISION_CALLS" "1" "repair should reprovision the existing bottle once"
 assert_eq "$CYDER_REPAIR_GRAPHICS_CALLS" "1" "repair should reapply graphics components"
+assert_eq "$CYDER_REBUILD_SEEN_GRAPHICS_REBUILD" "1" "repair must let the graphics updater rebuild (exported to children)"
+assert_eq "${CYDER_GRAPHICS_REBUILD:-unset}" "unset" "graphics rebuild must not outlive repair"
 assert test -f "$CYDER_SHARED_PREFIX/drive_c/Program Files/Installed Game/save.dat"
 assert test -f "$CYDER_BOOTSTRAP_MARKER"
 trashed=("$CYDER_TRASH_DIR"/shared*)
@@ -127,5 +130,11 @@ cyder_has_running_prefix() { return 0; }
 status=0
 cyder_repair_shared_prefix /tmp/fake-wine /tmp/fake-engine 2>/dev/null || status=$?
 assert_eq "$status" "2" "repair must refuse a running bottle"
+
+CYDER_REBUILD_SEEN_GRAPHICS_REBUILD=""
+cyder_has_running_prefix() { return 1; }
+cyder_rebuild_shared_prefix /tmp/fake-wine /tmp/fake-engine >/dev/null 2>&1 || true
+assert_eq "$CYDER_REBUILD_SEEN_GRAPHICS_REBUILD" "1" "full reset must also let the graphics updater rebuild"
+assert_eq "${CYDER_GRAPHICS_REBUILD:-unset}" "unset" "graphics rebuild must not outlive full reset"
 
 echo "PASS test-cyder-prefix-rebuild"

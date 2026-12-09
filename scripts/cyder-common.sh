@@ -2100,6 +2100,10 @@ cyder_move_to_trash() {
 # (installed programs, saves, registry, components) goes to the Trash.
 cyder_rebuild_shared_prefix() {
   local wine_bin="$1" engine_root="$2"
+  # Lets the DXMT updater retire and reinstall a graphics runtime it cannot update in place
+  # (cyder-graphics-update.rb REBUILDABLE). Function-local: normal launches never rebuild.
+  local CYDER_GRAPHICS_REBUILD=1
+  export CYDER_GRAPHICS_REBUILD
   cyder_has_running_prefix "$CYDER_SHARED_PREFIX" && {
     echo "Cannot rebuild prefix while a Wine process is running." >&2
     return 2
@@ -2139,6 +2143,10 @@ cyder_rebuild_shared_prefix() {
 # programs, saves and registry data are kept.
 cyder_repair_shared_prefix() {
   local wine_bin="$1" engine_root="$2"
+  # Lets the DXMT updater retire and reinstall a graphics runtime it cannot update in place
+  # (cyder-graphics-update.rb REBUILDABLE). Function-local: normal launches never rebuild.
+  local CYDER_GRAPHICS_REBUILD=1
+  export CYDER_GRAPHICS_REBUILD
   cyder_has_running_prefix "$CYDER_SHARED_PREFIX" && {
     echo "Cannot repair prefix while a Wine process is running." >&2
     return 2
@@ -2263,8 +2271,16 @@ cyder_provision_prefix_baseline() {
         set -euo pipefail
         source_dir="$(cyder_graphics_source_dir)"
         runtime_root="${CYDER_RUNTIME_ROOT:-$HOME/.cyder/runtime}"
-        cyder_install_graphics_payload "$source_dir" "$runtime_root" dxvk
-        cyder_install_graphics_payload "$source_dir" "$runtime_root" dxmt
+        # Explicit status checks: callers run provisioning inside `if`/`||`, where bash ignores
+        # set -e even in this subshell, and the step below can be skipped in a signed app.
+        cyder_install_graphics_payload "$source_dir" "$runtime_root" dxvk || exit $?
+        # Signed apps install DXMT only through cyder-graphics-update.rb (graphics-winemetal
+        # below), which holds the update lock and proves the Mac idle first. Unpacking it here
+        # too would move current-dxmt unlocked, beside wineboot, even when that update defers.
+        if ! declare -F cyder_graphics_app_resources >/dev/null 2>&1 ||
+           [[ -z "$(cyder_graphics_app_resources)" ]]; then
+          cyder_install_graphics_payload "$source_dir" "$runtime_root" dxmt || exit $?
+        fi
       ) >"$gfx_payload_log" 2>&1
       status=$?
       printf '%s %s\n' "$status" "$(cyder_now_ms)" >"$gfx_payload_stamp"
