@@ -41,6 +41,7 @@ Wine 視窗在 Dock 可能只叫 `wine`，沒有 bundle ID，也沒有 AX 按鈕
 1. 一次只改一類變因；場景、遊戲檔案、下載狀態與其他設定保持相同。
 2. 用遊戲程序實際載入的模組與紀錄確認後端。設定裡選了某後端，不代表真的載入它。
 3. 環境變更限定在該次啟動的程序，測完可還原。不要把單一遊戲的假說寫成全域 DXMT 設定，也不要改遊戲二進位。
+4. 保持 clean room：結果可能變成 Wine bug 回報，所以不反組譯或閱讀 Microsoft 程式碼、不看它的 debug symbols、不看 ReactOS，也不對 native Microsoft DLL 用 `+relay` 或除錯。要知道 Windows 行為，在 Windows 上跑測試程式。完整清單見 engine repo `docs/upstream-contribution-plan.md` 第 10 節。
 
 常見的錯誤推論：
 
