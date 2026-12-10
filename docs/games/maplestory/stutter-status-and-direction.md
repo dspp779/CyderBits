@@ -72,7 +72,7 @@ Report both the longest gap and the total time below ~30 fps.
 
 ### How sure we are
 
-- **Every number above is one run.** The planned repeats (next.md A5) were
+- **Every number above is one run.** The planned repeats ([0.15.0 plan](../../releases/plan-0.15.0.md) A5) were
   skipped for 0.15.0.
 - **DXMT is the default on macOS 15+ Apple Silicon**, and its pair is the
   weakest evidence: read waiting dropped, the freeze did not. Whether 0.15.0
