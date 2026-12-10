@@ -31,6 +31,11 @@ engine checkout.
 7. **Docs:** user-facing docs are zh-TW; agent and process guides are English.
    When a session teaches something reusable, update the matching skill or doc
    in the same change.
+8. **Keep game diagnosis clean-room.** A finding may become a Wine bug
+   report, so follow Wine's *Clean Room Guidelines*: no disassembly, source
+   or debug symbols of Microsoft code, no ReactOS, no `+relay` on native
+   Microsoft DLLs. Checklist: section 10 of the engine's
+   `docs/upstream-contribution-plan.md`.
 
 ## How to
 
