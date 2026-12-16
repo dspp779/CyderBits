@@ -74,6 +74,39 @@ check(navItems[3].accessibilityPerformPress() && preferences.selectedPageTitle =
 check(page("一般").isHidden && !page("圖形").isHidden && navItems[3].isAccessibilitySelected() && !navItems[0].isAccessibilitySelected())
 preferences.selectPage("一般")
 check(pageTitles.filter { !page($0).isHidden } == ["一般"], "more than one page visible")
+// Real mouse path: the title bar must not swallow sidebar clicks, and a
+// click keeps keyboard focus on the sidebar so arrow keys move pages.
+let prefsWindow = preferences.window!, themeFrame = prefsWindow.contentView!.superview!
+func windowPoint(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                       windowNumber: prefsWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+}
+let displayItem = navItems[1], displayPoint = windowPoint(displayItem)
+check(themeFrame.hitTest(displayPoint)?.isDescendant(of: displayItem) == true, "sidebar click does not reach its item")
+// The window cannot become key in this background test process, so the
+// hit test above stands in for routing; the item's own handler runs here.
+prefsWindow.makeFirstResponder(nil)
+displayItem.mouseDown(with: mouse(.leftMouseDown, displayPoint))
+check(preferences.selectedPageTitle == "顯示", "mouse click did not select 顯示 (key=\(prefsWindow.isKeyWindow), responder=\(String(describing: prefsWindow.firstResponder)))")
+let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: prefsWindow.windowNumber,
+                            context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125)!
+prefsWindow.sendEvent(down)
+check(preferences.selectedPageTitle == "字體", "down arrow did not move to the next page: \(preferences.selectedPageTitle)")
+preferences.selectPage("一般")
+// The content column once painted over the sidebar (dirtyRect past its
+// bounds). Render the window and look inside the 圖形 chip for its orange.
+func pixel(in view: NSView, at local: NSPoint) -> NSColor {
+    let content = prefsWindow.contentView!
+    content.layoutSubtreeIfNeeded()
+    let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    let point = view.convert(local, to: content), scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+    return bitmap.colorAt(x: Int(point.x * scale), y: Int((content.bounds.height - point.y) * scale))!.usingColorSpace(.sRGB)!
+}
+let graphicsChip = navItems[3].subviews.first!.subviews.first!
+let chipColor = pixel(in: graphicsChip, at: NSPoint(x: 4, y: graphicsChip.bounds.midY))
+check(chipColor.redComponent > 0.8 && chipColor.blueComponent < 0.4, "sidebar chip not drawn: \(chipColor)")
 let generalViews = views(page("一般")), advancedViews = views(page("進階")), debugViews = views(page("除錯"))
 let stopAll = controls.first { $0.identifier?.rawValue == "settings-stop-all-wine" } as! NSButton
 check(!generalViews.contains(stopAll))
@@ -96,6 +129,10 @@ pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("儲存尚
 check(applied == 0)
 pendingSave.signal()
 pump { applied == 1 && controls.contains { ($0 as? NSTextField)?.stringValue == "設定已儲存" } }
+// The green dot sits beside 設定已儲存 only.
+let statusLabel = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == "設定已儲存" }!
+let statusDot = statusLabel.superview!.subviews.first { !($0 is NSControl) && $0.frame.width == 6 }!
+check(!statusDot.isHidden, "saved status lacks its dot")
 let saved = try CyderSettingsStore.readValidated(at: settingsURL)
 check(saved.retinaMode, "formal settings action did not persist")
 // A newer identical edit can arrive while the first write is physically busy.
@@ -105,10 +142,13 @@ check(retina.sendAction(retina.action!, to: retina.target))
 pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("儲存尚未確認") == true } }
 check(retina.sendAction(retina.action!, to: retina.target))
 pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("草稿尚未儲存") == true } }
+check(statusDot.isHidden, "saved dot shown beside an unsaved draft")
 secondPendingSave.signal(); pump { !access.isBusy }
 check(applied == 1)
 let retry = controls.compactMap { $0 as? NSButton }.first { $0.title == "重試" }!
-check(!retry.isHidden); retry.performClick(nil)
+check(!retry.isHidden)
+check(themeFrame.hitTest(windowPoint(retry)) === retry, "the title bar covers 重試 in the header")
+retry.performClick(nil)
 pump { applied == 2 && controls.contains { ($0 as? NSTextField)?.stringValue == "設定已儲存" } }
 let retried = try CyderSettingsStore.readValidated(at: settingsURL)
 check(!retried.retinaMode)

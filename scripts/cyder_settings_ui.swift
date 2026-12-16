@@ -251,7 +251,11 @@ final class CyderSettingsNavItemView: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
     }
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
-    override func mouseDown(with event: NSEvent) { onSelect?() }
+    override func mouseDown(with event: NSEvent) {
+        // Keep keyboard focus on the sidebar so ↑/↓ continue from here.
+        if let sidebar = superview { window?.makeFirstResponder(sidebar) }
+        onSelect?()
+    }
     override func accessibilityPerformPress() -> Bool { onSelect?(); return true }
 }
 
@@ -526,9 +530,12 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         status.font = .systemFont(ofSize: 11)
         status.textColor = .secondaryLabelColor
         status.alignment = .right
+        // Two wrapped lines: the deferred-apply notice is an instruction and
+        // must not collapse to one truncated line. Full text in the tooltip.
         status.maximumNumberOfLines = 2
-        status.lineBreakMode = .byTruncatingTail
-        status.preferredMaxLayoutWidth = 260
+        status.lineBreakMode = .byWordWrapping
+        status.cell?.truncatesLastVisibleLine = true
+        status.preferredMaxLayoutWidth = 300
         status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.translatesAutoresizingMaskIntoConstraints = false
         statusDot.wantsLayer = true
@@ -628,6 +635,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             pageHost.bottomAnchor.constraint(equalTo: column.bottomAnchor),
         ])
         retina.identifier = NSUserInterfaceItemIdentifier("settings-retina")
+        window?.initialFirstResponder = sidebar
         selectPage("一般")
     }
 
@@ -660,7 +668,8 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         refreshEngineVersionLabel()
         environmentUpdateLabel.font = .systemFont(ofSize: 11)
         environmentUpdateLabel.maximumNumberOfLines = 2
-        environmentUpdateLabel.lineBreakMode = .byTruncatingTail
+        environmentUpdateLabel.lineBreakMode = .byWordWrapping
+        environmentUpdateLabel.cell?.truncatesLastVisibleLine = true
         environmentUpdateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         environmentUpdateLabel.setContentHuggingPriority(.init(1), for: .horizontal)
         environmentUpdateButton.target = self; environmentUpdateButton.action = #selector(prepareEnvironment)
@@ -1383,20 +1392,22 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     private func setNormalStatus(_ message: String = "設定已儲存") {
         retrySettingsButton.isHidden = true
+        showStatus(message)
+    }
+
+    /// Every header status change goes through here, so the green "saved"
+    /// dot shows only beside a saved message.
+    private func showStatus(_ message: String, color: NSColor = .secondaryLabelColor, bold: Bool = false) {
         status.stringValue = message
         status.toolTip = message
-        status.textColor = .secondaryLabelColor
-        status.font = .systemFont(ofSize: 11)
+        status.textColor = color
+        status.font = bold ? .boldSystemFont(ofSize: 11) : .systemFont(ofSize: 11)
         statusDot.isHidden = message != "設定已儲存" && message != "已儲存"
     }
 
     private func showDeferredSettingsNotice() {
         applyButton.isHidden = false
-        statusDot.isHidden = true
-        status.stringValue = "待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。"
-        status.toolTip = status.stringValue
-        status.textColor = .systemOrange
-        status.font = .boldSystemFont(ofSize: 11)
+        showStatus("待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。", color: .systemOrange, bold: true)
     }
 
     private func saveImmediately(registrySetting: String? = nil, deferredChange: Bool = false) {
@@ -1422,14 +1433,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         isDirty = true
         guard await saveControls(persistDeferredSettings: !running, revision: revision, needsPrefixApply: requiresPrefixApply), settingsRevision == revision else { return }
         if !running && requiresPrefixApply {
-            status.stringValue = "正在套用設定…"
+            showStatus("正在套用設定…")
             let ok = await onImmediateSave?(registrySetting ?? "all") ?? false
             guard settingsRevision == revision else { return }
             prefixApplyPending = !ok
             if !ok {
                 showSettingsIssue("設定已儲存，但無法更新 Windows 環境；可重試。")
-                status.textColor = .systemRed
-                status.font = .systemFont(ofSize: 11)
+                showStatus(status.stringValue, color: .systemRed)
                 return
             }
         }
@@ -1462,15 +1472,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             return
         }
         let draft = draftApplyEnvironment()
-        status.stringValue = "正在套用設定…"
-        status.textColor = .secondaryLabelColor
+        showStatus("正在套用設定…")
         onSaveStarted?()
         let ok = await onApplyWhileRunning?(draft) ?? false
         onSaveFailed?() // clears setup chrome; success path still continues below
         guard settingsRevision == revision else { return }
         guard ok else {
-            status.stringValue = "無法寫入 Windows 環境；設定尚未儲存"
-            status.textColor = .systemRed
+            showStatus("無法寫入 Windows 環境；設定尚未儲存", color: .systemRed)
             return
         }
         guard await saveControls(persistDeferredSettings: true, revision: revision), settingsRevision == revision else { return }
@@ -1618,15 +1626,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         stopAllWineButton.isEnabled = false
-        status.stringValue = "正在關閉 Windows 程序…"
-        status.textColor = .secondaryLabelColor
+        showStatus("正在關閉 Windows 程序…")
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ok = await self.onStopAllWine?() ?? false
             self.stopAllWineButton.isEnabled = !self.environmentBusy
             self.refreshRunningChrome(persistPendingWhenIdle: ok)
-            self.status.stringValue = ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認"
-            self.status.textColor = ok ? .secondaryLabelColor : .systemRed
+            self.showStatus(ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認", color: ok ? .secondaryLabelColor : .systemRed)
         }
     }
 
@@ -1837,7 +1843,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             draft.perProfile[profileID] = next
         }
         let patch = CyderSettingsPatch(before: settingsValue, after: draft)
-        status.stringValue = "正在儲存…"
+        showStatus("正在儲存…")
         return await withCheckedContinuation { continuation in
             var replied = false
             settingsAccess.perform({ store in try store.apply(patch); return store.value }) { [weak self] update in
