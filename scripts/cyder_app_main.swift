@@ -254,7 +254,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onProgramsChanged = { [weak self] in self?.existingLibraryController?.refreshRunningState() }
         controller.onActivityChanged = { [weak self] activity in
-            self?.existingLibraryController?.updateProgramActivity(activity.summary)
+            self?.existingLibraryController?.updateProgramActivity(activity)
             self?.existingLibraryController?.refreshRunningState()
             self?.prepareEnvironmentAutomaticallyIfNeeded()
         }
@@ -368,7 +368,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private lazy var gameLibraryController: CyderGameLibraryWindowController = {
         let controller = CyderGameLibraryWindowController(readOnly: readOnlyMode)
         existingLibraryController = controller
-        if !readOnlyMode { controller.updateProgramActivity(statusItemController.lifecycleSnapshot.programActivity.summary) }
+        if !readOnlyMode { controller.updateProgramActivity(statusItemController.lifecycleSnapshot.programActivity) }
         if !readOnlyMode {
             let state = environmentReadiness.state
             controller.updateEnvironmentState(state)

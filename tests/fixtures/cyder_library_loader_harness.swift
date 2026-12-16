@@ -194,7 +194,7 @@ precondition(!fileCollection.isSelectable, "fresh environment was interactive be
 let pendingButtons = views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSButton }
 precondition(pendingButtons.filter { $0.title == "初始化環境" }.allSatisfy { $0.isHidden })
 precondition(pendingButtons.filter { ["遊戲選項…", "啟動遊戲"].contains($0.title) }.allSatisfy { !$0.isEnabled })
-precondition(views(fileController.window!.contentView!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
+precondition(views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
 fileController.updateEnvironmentState(.current(.needsUpdate))
 let allFileButtons = views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSButton }
 let updateLink = allFileButtons.first { $0.title == "有可用的引擎更新" }!
@@ -217,7 +217,7 @@ fileController.window!.contentView!.layoutSubtreeIfNeeded()
 for visible in fileCollection.visibleItems() {
     precondition(!visible.view.accessibilityPerformPress(), "disabled icon accepted accessibility press")
 }
-precondition(views(fileController.window!.contentView!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
+precondition(views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
 fileController.updateEnvironmentState(.failed("fixture update failed; manual retry"))
 let retryUpdate = allFileButtons.first { $0.title == "重試" }!
 precondition(retryUpdate.isEnabled)
@@ -227,17 +227,55 @@ fileController.updateEnvironmentState(.current(.ready))
 precondition(launchButton.isEnabled && fileCollection.isSelectable)
 pressReturn(repeated: false)
 precondition(launched.count == beforeBlocked + 1, "success did not restore launch interaction")
-// The selected name stays in its own row; counter center never follows it.
-fileController.updateProgramActivity("執行中 123 · 啟動器 45")
+// Title-bar status pill: an idle, ready library says so; program counts and
+// actionable environment states share the pill and never hide each other.
+let frameView = fileController.window!.contentView!.superview!
+func titleBarLabel(_ text: String) -> NSTextField? {
+    views(frameView).compactMap { $0 as? NSTextField }.first { $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+}
+fileController.updateProgramActivity(CyderLifecycle.ProgramActivity())
+precondition(titleBarLabel("環境已就緒") != nil, "idle ready library did not say 環境已就緒")
+var busyActivity = CyderLifecycle.ProgramActivity()
+busyActivity.running = 123; busyActivity.launchers = 45
+fileController.updateProgramActivity(busyActivity)
 fileController.window!.setContentSize(NSSize(width: 500, height: 320))
 let content = fileController.window!.contentView!
+frameView.layoutSubtreeIfNeeded()
+let activity = views(frameView).compactMap { $0 as? NSTextField }.first { $0.toolTip == "執行中 123 · 啟動器 45" }!
+precondition(!activity.isHiddenOrHasHiddenAncestor && !views(content).contains(activity), "activity is not in the title bar")
+let activityFrame = activity.convert(activity.bounds, to: nil)
+let titleBarButtons = views(frameView).compactMap { $0 as? NSButton }.filter { ["偏好設定", "重新整理遊戲庫", "加入遊戲"].contains($0.toolTip ?? "") }
+precondition(titleBarButtons.count == 3)
+for button in titleBarButtons {
+    precondition(!activityFrame.intersects(button.convert(button.bounds, to: nil)), "status pill overlaps a title-bar button")
+}
+fileController.updateEnvironmentState(.failed("fixture failure"))
+precondition(!retryUpdate.isHiddenOrHasHiddenAncestor && !activity.isHiddenOrHasHiddenAncestor,
+             "a running count hid an actionable environment state")
+fileController.updateEnvironmentState(.current(.ready))
+// Selection bar: the selected game's name and state beside its actions.
+fileController.runningLaunch = { $0 == fileGame.executableURL ? "fixture-launch" : nil }
+fileController.programClosePhase = { _ in .none }
+fileTile.onClick?()
+fileController.refreshRunningState()
 content.layoutSubtreeIfNeeded()
-let activity = views(content).compactMap { $0 as? NSTextField }.first { $0.toolTip == "執行中 123 · 啟動器 45" }!
-let center = activity.convert(activity.bounds, to: content)
+let barTitle = views(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!
+precondition(views(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "執行中" && !$0.isHidden })
+let barTitleFrame = barTitle.convert(barTitle.bounds, to: content)
 let right = launchButton.convert(launchButton.bounds, to: content)
-precondition(abs(center.midX - content.bounds.midX) < 1 && center.maxX < right.minX)
-precondition(!center.intersects(right), "counter overlaps right launch action")
-print("PASS environment UI: update link, real disabled buttons/targets/menus/keyboard/AX, progress, failed retry, success restore, centered compact footer")
+precondition(launchButton.title == "顯示" && content.bounds.contains(right), "launch action left the window")
+precondition(!barTitleFrame.intersects(right) && barTitleFrame.maxX <= right.minX, "selected name overlaps the actions")
+precondition(abs(barTitleFrame.midY - right.midY) < 12, "selected name is not beside its actions")
+func liveTile(_ index: Int) -> CyderGameTileItem { fileCollection.item(at: IndexPath(item: index, section: 0)) as! CyderGameTileItem }
+precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "running tile is not announced")
+precondition(liveTile(1).view.accessibilityValue() as? String ?? "" == "", "idle tile is announced as running")
+fileController.runningLaunch = nil
+fileController.refreshRunningState()
+precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibilityValue() as? String == "已選取")
+// Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
+let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
+precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)
+print("PASS environment UI: update link, real disabled buttons/targets/menus/keyboard/AX, progress, failed retry, success restore, title-bar status pill, selection bar")
 
 
 func contextAction(_ tile: CyderGameTileItem, _ title: String) {
