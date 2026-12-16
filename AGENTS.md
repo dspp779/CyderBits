@@ -78,8 +78,10 @@ need macOS 12+.
 
 ## Skills
 
-Skills are in `.agents/skills/`. Claude Code does not load them automatically:
-read the `SKILL.md` before starting that kind of work.
+Skills are in `.agents/skills/`; `.claude/skills` is a link to that folder so
+Claude Code loads them too (from the next session on). Edit skills only under
+`.agents/skills/`. If a skill was not offered, read its `SKILL.md` before
+starting that kind of work.
 
 | Work | Skill |
 |---|---|
@@ -94,5 +96,5 @@ References: `docs/development-testing.md`, `docs/release-pipeline.zh-TW.md`,
 `CYD-WIN-002`).
 
 `AGENTS.md` is the only instruction file. `CLAUDE.md` is a one-line
-`@AGENTS.md` import because Claude Code reads `CLAUDE.md`; add no other
-per-tool files.
+`@AGENTS.md` import because Claude Code reads `CLAUDE.md`, and `.claude/skills`
+is a link, not a copy; add no other per-tool files.
