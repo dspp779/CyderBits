@@ -1,63 +1,122 @@
 ---
 name: wine-game-compat-testing
-description: 在 macOS 上操作與測試 Wine／Cyder 遊戲相容性；適用於 Wine 視窗無 bundle ID、一般桌面工具無法辨識、啟動器子程序追蹤，以及圖形後端或影片播放異常的受控對照。不代替 Wine 引擎建置或 Cyder 發佈流程。
+description: >-
+  Drive and test a Windows game under Wine/Cyder on macOS: find Wine windows
+  that have no bundle ID and that ordinary desktop tools cannot see, follow
+  launcher child processes, send guarded clicks and keys, measure stutter, and
+  run controlled comparisons when a graphics backend or video playback
+  misbehaves. Use when asked to "test <game>", reproduce a game bug, or check
+  why a game shows a black or white screen, missing video, or stutter. Not for
+  Wine engine builds or shipping Cyder.
 ---
 
-# Wine 遊戲相容性測試
+# Wine game compatibility testing
 
-目標：把「看到什麼」、「實際載入什麼」、「哪項改動改變結果」連起來。只處理使用者指定且可重現的畫面；範圍縮小後不再漫遊其他模式。
+Goal: connect "what is on screen", "what was actually loaded" and "which
+change altered the result". Work only on a screen the user named and that can
+be reproduced; once the scope is narrowed, do not wander into other modes.
 
-依序進行，任一步無法確認就停下回報，不要猜。
+Go in order. If any step cannot be confirmed, stop and report; do not guess.
 
-## 1. 準備
+## 1. Prepare
 
-1. 讀 `AGENTS.md`：啟動層、設定、診斷在本 repo 修；Wine 原始碼與建置在 engine repo。
-2. 找該遊戲的固定步驟：`docs/games/<game>/testing.md`（BlueCG、楓之谷、Cities: Skylines II 已有；楓之谷含登入、操作鍵與卡頓量測）、`docs/games/README.md`、`docs/games/compatibility-matrix.md`。
-3. 要從 Cyder.app 啟動遊戲，測試版必須以 Developer ID 簽署（做法見 `cyder-dev-test`）。ad-hoc 版會停在圖形準備（`publisher_unverified`）。
-4. 記錄：遊戲與啟動器版本、引擎版本、圖形後端、macOS 與晶片、prefix、資料是否下載完成、重現畫面。公開報告不含本機路徑、帳號、憑證。
-5. 優先用獨立 bottle。若用既有 bottle（測試版共用使用者真正的設定與環境），先記下會被改動的設定與進度，測完還原。
+1. Read `AGENTS.md`: launch layer, settings and diagnostics are fixed in this
+   repo; Wine source and builds belong in the engine repo.
+2. Find the game's fixed steps: `docs/games/<game>/testing.md` (BlueCG,
+   MapleStory and Cities: Skylines II have one; MapleStory's covers login,
+   controls and stutter measurement), `docs/games/README.md`,
+   `docs/games/compatibility-matrix.md`.
+3. To launch a game from Cyder.app, the test build must be signed with
+   Developer ID (see `cyder-dev-test`). An ad-hoc build stops at graphics
+   preparation (`publisher_unverified`).
+4. Record: game and launcher version, engine version, graphics backend, macOS
+   and chip, prefix, whether game data finished downloading, and the screen
+   that reproduces the problem. Public reports contain no local paths,
+   accounts or credentials.
+5. Prefer a separate bottle. If you use an existing one (a test build shares
+   the user's real settings and environment), note the settings and progress
+   you will change first, and restore them afterwards.
 
-## 2. 找到正確的視窗
+## 2. Find the right window
 
-Wine 視窗在 Dock 可能只叫 `wine`，沒有 bundle ID，也沒有 AX 按鈕；啟動器 PID 通常不是遊戲 PID。
+A Wine window may be called only `wine` in the Dock, with no bundle ID and no
+AX buttons; the launcher PID is usually not the game PID.
 
-1. 先用可用的桌面操作工具。無法辨識 Wine 視窗時，改用 [macOS 操作方式](references/macos-controls.md)。
-2. `scripts/wine-windows.swift` 列出權限狀態與可見 Wine 視窗。用標題、PID、window ID、引擎執行檔與**新截圖**交叉確認目標。截圖用 `screencapture -x -o -l <window_id> shot.jpg`。
-3. 缺少 Screen Recording 或 Accessibility 時，告訴使用者要在系統設定開哪一項、授權給誰，然後等待。不要修改 TCC 資料庫。
+1. Try the available desktop tools first. If they cannot see the Wine window,
+   use [macOS controls](references/macos-controls.md).
+2. `scripts/wine-windows.swift` prints permission status and the visible Wine
+   windows. Confirm the target by title, PID, window ID, engine executable and
+   a **fresh screenshot**. Take the screenshot with
+   `screencapture -x -o -l <window_id> shot.jpg`.
+3. If Screen Recording or Accessibility is missing, tell the user which one
+   to turn on in System Settings and for which app, then wait. Do not edit the
+   TCC database.
 
-## 3. 操作
+## 3. Operate
 
-1. 先用 `swiftc -O` 把要用的腳本編譯到 `$TMPDIR`（`swift 檔案` 每次要 1–2 秒，按鍵時機會跑掉）。`scripts/guarded-click.swift` 先不加 `--click` 預覽；確認目標後才加 `--click` 送出一次點擊。按鍵（移動、攻擊、技能）用 `scripts/guarded-key.swift`，先預覽，確認後加 `--send` 送出一次按鍵或一次 `--hold` 長按。
-2. 腳本會拒絕不符的 PID／window ID／標題與超界座標，且要求目標視窗在最前方。驗證失敗就回到步驟 2 重新觀測，不要盲目重試或改點其他 Wine 視窗。
-3. 點擊回傳成功只代表事件已送出；一定要再截圖確認畫面變化。
-   - 部分遊戲 UI（例如 CS2 的 Coherent Gameface）會忽略游標剛移入就按下的點擊：點擊前先送一個無作用的按鍵（`shift`），或在重複觸發無害時點兩次；`return` 常可觸發預設按鈕。exclusive fullscreen 視窗（layer ≠ 0）會被拒絕，改用遊戲的視窗模式參數。
-4. 使用者允許遊玩，不等於允許消費、抽卡、刪檔或公開發文；這些要另外取得同意。
-5. 關閉遊戲走遊戲自己的結束流程。不要用全域方式終止共享的 wineserver。
+1. Compile the scripts you need into `$TMPDIR` with `swiftc -O` first
+   (`swift file` costs 1–2 s per run and throws off key timing). Run
+   `scripts/guarded-click.swift` without `--click` to preview; add `--click`
+   only after confirming the target, to send one click. For keys (movement,
+   attack, skills) use `scripts/guarded-key.swift`: preview first, then add
+   `--send` to send one key press or one `--hold` long press.
+2. The scripts refuse a mismatched PID, window ID or title, out-of-bounds
+   coordinates, and a target window that is not frontmost. If a check fails,
+   go back to step 2 and observe again; do not retry blindly or click another
+   Wine window.
+3. A successful click only means the event was sent; always take another
+   screenshot to confirm the screen changed.
+   - Some game UIs (for example Coherent Gameface in CS2) ignore a click
+     pressed right after the cursor moves in: send a harmless key (`shift`)
+     before clicking, or click twice when a repeat is harmless; `return` often
+     triggers the default button. Exclusive fullscreen windows (layer ≠ 0) are
+     refused; use the game's windowed-mode option instead.
+4. Permission to play the game is not permission to spend money, pull gacha,
+   delete saves or post publicly; ask separately for those.
+5. Quit the game through its own exit flow. Do not kill a shared wineserver
+   globally.
 
-## 4. 受控對照
+## 4. Controlled comparisons
 
-先讀 [對照與紀錄](references/diagnostic-matrix.md)，選最小的實驗：
+Read [comparisons and records](references/diagnostic-matrix.md) first and pick
+the smallest experiment:
 
-1. 一次只改一類變因；場景、遊戲檔案、下載狀態與其他設定保持相同。
-2. 用遊戲程序實際載入的模組與紀錄確認後端。設定裡選了某後端，不代表真的載入它。
-3. 環境變更限定在該次啟動的程序，測完可還原。不要把單一遊戲的假說寫成全域 DXMT 設定，也不要改遊戲二進位。
-4. 保持 clean room：結果可能變成 Wine bug 回報，所以不反組譯或閱讀 Microsoft 程式碼、不看它的 debug symbols、不看 ReactOS，也不對 native Microsoft DLL 用 `+relay` 或除錯。要知道 Windows 行為，在 Windows 上跑測試程式。完整清單見 engine repo `docs/upstream-contribution-plan.md` 第 10 節。
+1. Change one kind of variable at a time; keep scene, game files, download
+   state and other settings the same.
+2. Confirm the backend from the modules and logs of the game process itself.
+   A backend selected in settings is not proof that it was loaded.
+3. Limit environment changes to the process launched for that run, so they
+   can be undone. Do not turn a hypothesis about one game into a global DXMT
+   setting, and do not modify game binaries.
+4. Stay clean-room: a result may become a Wine bug report, so do not
+   disassemble or read Microsoft code, do not look at its debug symbols, do
+   not look at ReactOS, and do not use `+relay` or debugging on native
+   Microsoft DLLs. To learn what Windows does, run a test program on Windows.
+   Full checklist: section 10 of the engine repo's
+   `docs/upstream-contribution-plan.md`.
 
-常見的錯誤推論：
+Common wrong inferences:
 
-| 觀察 | 不能直接推論 |
+| Observation | Does not by itself mean |
 |---|---|
-| UI 正常、影片白底 | 3D 渲染失敗（先分清元件探索、解碼、輸出格式、材質呈現） |
-| 解碼元件 factory 存在 | 已成功解碼 |
-| 輸入已送出 | 操作已完成 |
-| 兩次 FPS 不同 | 效能有差（場景或 FPS 上限不同就不能比） |
+| UI fine, video area white | 3D rendering failed (first separate component discovery, decoding, output format and texture presentation) |
+| Decoder factory exists | Decoding succeeded |
+| Input was sent | The action happened |
+| Two runs show different FPS | Performance differs (not comparable if scene or FPS cap differ) |
 
-GStreamer 路徑搬移或 H.264 問題再讀 [賽馬娘案例](references/umamusume-case.md)；它是特定環境的證據，不是通用修正。
+For GStreamer relocation or H.264 problems, also read the
+[Umamusume case](references/umamusume-case.md); it is evidence from one
+environment, not a general fix.
 
-## 5. 交付
+## 5. Deliver
 
-1. 分開列出：已重現的現象、紀錄直接支持的原因、受控修正的效果、尚未驗證的假說。
-2. 附上簡短的重測步驟與必要版本；保留篩選過的紀錄與不含敏感資訊的截圖。
-3. 說明測試後留下的程序與設定，以及還原方式。
-4. 本機通過不代表原回報者的環境已驗證。建立 PR、留言、關閉 issue 都要使用者授權。
-5. 新遊戲有了固定測試步驟，就寫成 `docs/games/<game>/testing.md`。
+1. List separately: the reproduced symptom, the cause the logs directly
+   support, the effect of a controlled fix, and hypotheses not yet verified.
+2. Attach short retest steps and the versions that matter; keep filtered logs
+   and screenshots with no sensitive information.
+3. Say which processes and settings were left behind by the test and how to
+   undo them.
+4. Passing on this Mac does not verify the original reporter's environment.
+   Opening a PR, commenting or closing an issue needs the user's approval.
+5. When a new game has fixed test steps, write them up as
+   `docs/games/<game>/testing.md`.
