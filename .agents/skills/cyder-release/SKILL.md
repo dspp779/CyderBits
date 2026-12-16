@@ -4,8 +4,9 @@ description: >-
   Ship a Cyder release end to end: release notes, Developer ID engine and
   graphics pack, engine import, `release-cyder.sh --channel release`
   (sign, notarize, staple, verify), and publishing to GitHub. Use when cutting
-  a version, notarizing Cyder.app, re-releasing after a failed check, or
-  publishing a release.
+  a version, notarizing Cyder.app, re-releasing after a failed check,
+  publishing a release, or updating the release plan (`docs/releases/next.md`)
+  and issues afterwards.
 ---
 
 # Cyder release
@@ -141,6 +142,40 @@ SHA256SUMS.txt`, then `shasum -a 256 -c`). Record the build in
    endings; strip `\r` before editing them.
 5. Download the published zip and run `shasum -a 256 -c SHA256SUMS.txt`. Open
    the English-notes and compare links.
+
+## 8. After publishing: plan and issues
+
+The plan is `docs/releases/next.md` (zh-TW). Update it in the same change as
+the notes or right after publishing; commit on a branch as usual.
+
+1. **Record the release in the plan.** In the plan the release came from
+   (`next.md`, or `plan-X.Y.0.md` once it was rolled over), set the header
+   `更新` date and the `狀態` line: the release link, the build record and the
+   notes, and which items shipped. For each item, give the date and the result
+   or decision (done, failed and replaced by …, decided not to do) with
+   issue/PR links. Keep the old text under it as the record; do not rewrite it.
+2. **Roll over to the next minor version** (after an x.y.0 release, or when the
+   user asks for the next plan):
+   - `git mv docs/releases/next.md docs/releases/plan-X.Y.0.md`. A patch release
+     adds a note to that file; it gets no plan of its own.
+   - Write a new `next.md` titled `X.(Y+1).0 規劃`. Its status says it is a
+     draft whose scope is undecided, and it links the previous plan. Restate
+     the fixed facts from `AGENTS.md` (macOS floor, engine label, no DXVK 2).
+     Carry over every unfinished item with its issue links, plus open issues
+     and goals the user named. Mark each one a candidate: the user decides the
+     scope, and an item enters the release notes only after it passes its
+     acceptance check.
+   - `docs/README.md`: add an `X.(Y+1).0（規劃中）` row linking `next.md`, and
+     point the `範圍與驗收` link of the released versions at
+     `plan-X.Y.0.md`. Keep each link inside its own table column.
+   - Fix other links to the old plan: `grep -rn 'next.md' docs .agents README*`.
+     Check that every relative link in changed files resolves.
+3. **Issues.** For each issue the release fixes or affects, draft a short
+   comment: what changed, the version to try, and what was not tested on the
+   reporter's kind of Mac. Show the drafts; post, ask reporters to retest, or
+   close an issue only when the user says so. Close only issues fixed in the
+   published release; a merged PR alone does not close one.
+4. Report which plan items and issues are still open.
 
 ## Same-version DXMT changes
 
