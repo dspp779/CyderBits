@@ -271,6 +271,11 @@ precondition(abs(barTitleFrame.midY - right.midY) < 12, "selected name is not be
 func liveTile(_ index: Int) -> CyderGameTileItem { fileCollection.item(at: IndexPath(item: index, section: 0)) as! CyderGameTileItem }
 precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "running tile is not announced")
 precondition(liveTile(1).view.accessibilityValue() as? String ?? "" == "", "idle tile is announced as running")
+// A tile made again by a reload keeps its running dot.
+fileController.prepareForDisplay()
+pump { !fileLoader.isBusy }
+content.layoutSubtreeIfNeeded()
+precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "reload dropped the running dot")
 fileController.runningLaunch = nil
 fileController.refreshRunningState()
 precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibilityValue() as? String == "已選取")
@@ -417,6 +422,38 @@ pump { !dropLoader.isBusy }
 dropLock.lock(); let droppedNow = dropped; dropLock.unlock()
 precondition(droppedNow == [root.appendingPathComponent("UPPER.EXE")], "drop did not go through the add path once")
 precondition(views(dropController.window!.contentView!).contains { ($0 as? NSTextField)?.stringValue == "也可以把 EXE 拖到這裡" })
+// The real AppKit entry points, with a private pasteboard.
+final class FixtureDrag: NSObject, NSDraggingInfo {
+    let pasteboard: NSPasteboard
+    init(_ urls: [URL]) {
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("cyder-fixture-\(UUID().uuidString)"))
+        pasteboard.clearContents(); pasteboard.writeObjects(urls as [NSURL])
+    }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+}
+let dropRoot = dropController.window!.contentView!
+precondition(dropRoot.draggingEntered(FixtureDrag([root.appendingPathComponent("notes.txt")])) == [], "drag offered to accept a non-EXE")
+let realDrag = FixtureDrag([root.appendingPathComponent("Dragged.exe")])
+precondition(dropRoot.draggingEntered(realDrag) == .copy, "drag refused one EXE")
+precondition(dropRoot.performDragOperation(realDrag), "drop of one EXE failed")
+pump { !dropLoader.isBusy }
+dropLock.lock(); let draggedNow = dropped; dropLock.unlock()
+precondition(draggedNow.last == root.appendingPathComponent("Dragged.exe"), "real drop did not reach the add path")
+realDrag.pasteboard.releaseGlobally()
 dropController.quiesce(); dropController.close()
 print("PASS drag and drop: one EXE, ready and idle only, read-only refused, same add path")
 let unavailable = CyderUnavailableWindowController()

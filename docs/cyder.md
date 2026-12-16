@@ -79,6 +79,8 @@ Apple Silicon 需要 Rosetta 2 才能執行 x86_64 Wine engine。Cyder 依啟動
 | **拖放** | 將 `.exe` 拖到 Cyder.app 圖示上 |
 | **打開方式** | Finder 對 `.exe` 右鍵 → **打開方式** → Cyder；若要設為預設請按 **全部更改…** |
 
+把**一個** `.exe` 拖到**遊戲庫視窗**上，則只會把它加入遊戲庫，不會啟動；環境尚未準備好、遊戲庫正在讀取、開著「遊戲選項」或處於唯讀瀏覽時不接受拖放。
+
 首次執行某 `.exe` 時會自動 bootstrap 共用 prefix（見下節），之後再開其他 `.exe` 不會重複安裝。
 
 建議將整個遊戲資料夾放在 `~/Games`。macOS 11+ 的 Finder 與遊戲庫啟動會以每次啟動專屬的結果檔取得 Wine wait status；若 Wine 在顯示視窗前以 `53` 結束（與截短的 Windows `0xC0000135` 一致），且 EXE 位於 Documents、Desktop、Downloads、iCloud／CloudStorage 或 `/Volumes`，就會顯示專用提示，不需解析 `last-launch.log`。「打開 Games 資料夾」會在需要時建立 `~/Games` 並以 Finder 開啟；Cyder 不會自動搬移大型遊戲或改寫 launcher 路徑。Info.plist 的用途說明不會在 App 啟動時主動要求所有資料夾權限；只有使用者實際啟動位於該位置的遊戲、系統需要授權時，macOS 才會按需顯示提示。

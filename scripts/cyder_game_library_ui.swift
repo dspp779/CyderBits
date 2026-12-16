@@ -2339,6 +2339,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         item.configure(record: game, independent: independentIDs.contains(game.id), readOnly: readOnly, image: readOnly ? (NSImage(systemSymbolName: "gamecontroller.fill", accessibilityDescription: nil) ?? NSImage()) : iconStore.image(for: game))
         item.setInteractionEnabled(canInteract)
         item.isSelected = game.id == selectedGameID
+        item.setRunning(runningLaunch?(game.executableURL) != nil)
         return item
     }
 
@@ -2432,7 +2433,8 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
 
     /// The one EXE a drop would add, under the same rules as 加入遊戲.
     private func droppedExecutable(_ urls: [URL]) -> URL? {
-        guard canMutate, !loader.isBusy, urls.count == 1, let url = urls.first,
+        // Not while the modal 遊戲選項 window is up: a drop bypasses buttons.
+        guard canMutate, !loader.isBusy, gameSettingsController == nil, urls.count == 1, let url = urls.first,
               url.isFileURL, url.pathExtension.lowercased() == "exe" else { return nil }
         return url
     }
