@@ -496,10 +496,9 @@ final class CyderGameTileItem: NSCollectionViewItem {
 
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
-        // The selected tile's glow is a layer shadow in the icon's own colour.
+        // The selected tile's glow is a shadow in the icon's own colour.
         icon.wantsLayer = true
         icon.layer?.masksToBounds = false
-        icon.shadow = nil
         nameLabel.alignment = .center
         nameLabel.usesSingleLineMode = false
         nameLabel.maximumNumberOfLines = 2
@@ -568,14 +567,16 @@ final class CyderGameTileItem: NSCollectionViewItem {
         tile.effectiveAppearance.performAsCurrentDrawingAppearance {
             runningBadge.layer?.backgroundColor = NSColor.systemGreen.cgColor
             runningBadge.layer?.borderColor = NSColor.windowBackgroundColor.cgColor
-            guard let layer = icon.layer else { return }
+            // NSView.shadow, not the backing layer's shadow properties:
+            // AppKit owns that layer and resets them when it redisplays.
             if isSelected, let glowColor {
-                layer.shadowColor = glowColor.cgColor
-                layer.shadowOpacity = CyderLibraryTheme.isDark(tile.effectiveAppearance) ? 0.7 : 0.5
-                layer.shadowRadius = 10
-                layer.shadowOffset = CGSize(width: 0, height: -3)
+                let glow = NSShadow()
+                glow.shadowColor = glowColor.withAlphaComponent(CyderLibraryTheme.isDark(tile.effectiveAppearance) ? 0.75 : 0.55)
+                glow.shadowBlurRadius = 12
+                glow.shadowOffset = NSSize(width: 0, height: -3)
+                icon.shadow = glow
             } else {
-                layer.shadowOpacity = 0
+                icon.shadow = nil
             }
         }
     }
