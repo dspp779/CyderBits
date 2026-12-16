@@ -251,7 +251,9 @@ assert_contains "$library_ui" "gearshape" "game library should expose preference
 assert_not_contains "$library_ui" "removeGameFromLibrary" "game library must not keep a remove-from-library action"
 assert_contains "$library_ui" "CyderFiveColumnGridLayout" "game library should use five fixed leading-aligned columns"
 assert_contains "$library_ui" "nameLabel.maximumNumberOfLines = 2" "game tile titles should wrap to two lines before truncating"
-assert_contains "$library_ui" "lineBreakMode = .byCharWrapping" "game tile titles must wrap CJK names that have no spaces"
+# CJK names with no spaces still wrap under word wrapping; the loader UI
+# harness (test-cyder-library-loader.sh) measures that on a real tile cell.
+assert_contains "$library_ui" "lineBreakMode = .byWordWrapping" "game tile titles must wrap between words, not inside them"
 assert_not_contains "$library_ui" "nameLabel.lineBreakMode = .byTruncatingTail" "truncating-tail on the label would clip the first line instead of wrapping"
 assert_contains "$library_ui" "truncatesLastVisibleLine = true" "game tile titles should truncate after the second line"
 assert_contains "$library_ui" "preferredMaxLayoutWidth" "multiline NSTextField needs a layout width to wrap"

@@ -277,6 +277,15 @@ precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibil
 // Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
 let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
 precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)
+let savedName = nameCell.stringValue
+let oneLine = nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 1_000)).height
+nameCell.stringValue = "仙劍奇俠傳四完整版加強重製紀念版本合輯"
+precondition(nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 80, height: 1_000)).height > oneLine * 1.8,
+             "a CJK name with no spaces did not wrap")
+nameCell.stringValue = "Umamusume Pretty Derby"
+precondition(nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 80, height: 1_000)).height < oneLine * 2.5,
+             "a spaced Latin name broke into more than two lines")
+nameCell.stringValue = savedName
 print("PASS environment UI: update link, real disabled buttons/targets/menus/keyboard/AX, progress, failed retry, success restore, title-bar status pill, selection bar")
 
 
