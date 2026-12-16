@@ -130,6 +130,8 @@ tile.onDoubleClick?()
 guard let context = tile.onContextMenu?() else { fputs("FAIL missing read-only context menu\n", stderr); exit(1) }
 precondition(context.items[0].isEnabled == false && context.items[1].isEnabled == false)
 precondition(forbiddenActions == 0, "read-only UI invoked a mutation/launch callback")
+precondition(!readonlyController.addDroppedFiles([exe]), "read-only library accepted a dropped EXE")
+precondition(forbiddenActions == 0 && !readonlyLoader.isBusy)
 readonlyController.quiesce(); readonlyController.close()
 
 // Exercise the actual context-menu targets with stalled filesystem and
@@ -383,6 +385,31 @@ pump { largeFailureFinished }
 print("PASS installer: actual native child, 128 KiB stderr drained with 64 KiB tail, main completion, no Applications writes")
 print("PASS file actions: actual menu, off-main stalled read, one physical worker, deadline/selection/quit fences, installer late result and asynchronous preflight")
 
+// Drag and drop: one .exe, through the same gates and add path as 加入遊戲.
+let dropLock = NSLock()
+var dropped: [URL] = []
+let dropLoader = CyderLibraryLoader(read: { operation in
+    if case .add(let url) = operation { dropLock.lock(); dropped.append(url); dropLock.unlock() }
+    return .init(games: [], independentIDs: [])
+})
+let dropController = CyderGameLibraryWindowController(loader: dropLoader)
+precondition(dropController.window!.contentView!.registeredDraggedTypes.contains(.fileURL), "library does not accept file drops")
+dropController.updateEnvironmentState(.current(.notPrepared))
+precondition(!dropController.addDroppedFiles([exe]), "drop accepted before the environment was ready")
+dropController.updateEnvironmentState(.current(.ready))
+dropController.showWindow(nil); dropController.prepareForDisplay()
+pump { !dropLoader.isBusy }
+precondition(!dropController.addDroppedFiles([root.appendingPathComponent("notes.txt")]), "drop accepted a non-EXE")
+precondition(!dropController.addDroppedFiles([exe, exe]), "drop accepted several files at once")
+precondition(!dropController.addDroppedFiles([URL(string: "https://example.invalid/game.exe")!]), "drop accepted a web URL")
+precondition(dropController.addDroppedFiles([root.appendingPathComponent("UPPER.EXE")]), "drop refused an upper-case .EXE")
+precondition(!dropController.addDroppedFiles([exe]), "drop accepted while the library was busy")
+pump { !dropLoader.isBusy }
+dropLock.lock(); let droppedNow = dropped; dropLock.unlock()
+precondition(droppedNow == [root.appendingPathComponent("UPPER.EXE")], "drop did not go through the add path once")
+precondition(views(dropController.window!.contentView!).contains { ($0 as? NSTextField)?.stringValue == "也可以把 EXE 拖到這裡" })
+dropController.quiesce(); dropController.close()
+print("PASS drag and drop: one EXE, ready and idle only, read-only refused, same add path")
 let unavailable = CyderUnavailableWindowController()
 var browsed = 0, diagnostics = 0, quits = 0
 unavailable.onLibrary = { browsed += 1 }; unavailable.onDiagnostics = { diagnostics += 1 }; unavailable.onQuit = { quits += 1 }

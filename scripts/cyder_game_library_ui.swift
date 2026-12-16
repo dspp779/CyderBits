@@ -262,11 +262,71 @@ private func refreshCyderWindowBackground(_ view: NSView?) {
 /// live light/dark switch never needs a relaunch.
 private final class CyderAppearanceView: NSView {
     var onAppearanceChanged: (() -> Void)?
+    /// Set by the library: whether these dropped files would be accepted, and
+    /// the drop itself. Other windows leave them nil and accept no drops.
+    var acceptsDroppedFiles: (([URL]) -> Bool)?
+    var onDropFiles: (([URL]) -> Bool)?
+    private var isDropTargeted = false { didSet { needsDisplay = true } }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshCyderWindowBackground(self)
         onAppearanceChanged?()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isDropTargeted else { return }
+        // Below the 32 pt title bar, inset like the tiles.
+        let area = NSRect(x: 6, y: 6, width: max(0, bounds.width - 12), height: max(0, bounds.height - 44))
+        let shape = NSBezierPath(roundedRect: area, xRadius: 12, yRadius: 12)
+        NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+        shape.fill()
+        NSColor.controlAccentColor.setStroke()
+        shape.lineWidth = 2
+        shape.stroke()
+    }
+
+    private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let accepted = acceptsDroppedFiles?(droppedFiles(sender)) == true
+        isDropTargeted = accepted
+        return accepted ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDropTargeted ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { isDropTargeted = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDropTargeted = false
+        return onDropFiles?(droppedFiles(sender)) == true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { isDropTargeted = false }
+}
+
+/// The empty library's dashed outline: a place to drop an EXE.
+private final class CyderDropZoneView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
+        shape.lineWidth = 1.5
+        shape.setLineDash([6, 4], count: 2, phase: 0)
+        NSColor.tertiaryLabelColor.setStroke()
+        shape.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
 
@@ -2005,6 +2065,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         refreshCyderWindowBackground(content)
         if let appearanceRoot = content as? CyderAppearanceView {
             appearanceRoot.onAppearanceChanged = { [weak self] in self?.refreshAppearance() }
+            appearanceRoot.acceptsDroppedFiles = { [weak self] in self?.droppedExecutable($0) != nil }
+            appearanceRoot.onDropFiles = { [weak self] in self?.addDroppedFiles($0) == true }
+            appearanceRoot.registerForDraggedTypes([.fileURL])
         }
 
         configureCollectionView()
@@ -2052,10 +2115,31 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyAddButton.target = self; emptyAddButton.action = #selector(addGame)
         emptyAddButton.imagePosition = .imageLeading
         emptyAddButton.bezelStyle = .rounded
-        emptyState.setViews([emptyIcon, emptyTitle, emptyDescription, emptyAddButton], in: .top)
+        emptyAddButton.controlSize = .large
+        emptyAddButton.bezelColor = .controlAccentColor
+        let emptyDropHint = NSTextField(labelWithString: "也可以把 EXE 拖到這裡")
+        emptyDropHint.font = .systemFont(ofSize: 11)
+        emptyDropHint.textColor = .tertiaryLabelColor
+        let emptyContent = NSStackView(views: [emptyIcon, emptyTitle, emptyDescription, emptyAddButton, emptyDropHint])
+        emptyContent.orientation = .vertical
+        emptyContent.alignment = .centerX
+        emptyContent.spacing = 9
+        emptyContent.setCustomSpacing(14, after: emptyDescription)
+        emptyContent.setCustomSpacing(12, after: emptyAddButton)
+        emptyContent.translatesAutoresizingMaskIntoConstraints = false
+        let dropZone = CyderDropZoneView()
+        dropZone.translatesAutoresizingMaskIntoConstraints = false
+        dropZone.addSubview(emptyContent)
+        NSLayoutConstraint.activate([
+            emptyContent.topAnchor.constraint(equalTo: dropZone.topAnchor, constant: 28),
+            emptyContent.bottomAnchor.constraint(equalTo: dropZone.bottomAnchor, constant: -24),
+            emptyContent.leadingAnchor.constraint(equalTo: dropZone.leadingAnchor, constant: 40),
+            emptyContent.trailingAnchor.constraint(equalTo: dropZone.trailingAnchor, constant: -40),
+            dropZone.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+        ])
+        emptyState.setViews([dropZone], in: .top)
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
-        emptyState.spacing = 9
         emptyState.isHidden = true
         emptyState.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2343,6 +2427,20 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         }
         guard panel.runModal() == .OK, canMutate, let url = panel.url else { return }
         loader.request(.add(url))
+    }
+
+    /// The one EXE a drop would add, under the same rules as 加入遊戲.
+    private func droppedExecutable(_ urls: [URL]) -> URL? {
+        guard canMutate, !loader.isBusy, urls.count == 1, let url = urls.first,
+              url.isFileURL, url.pathExtension.lowercased() == "exe" else { return nil }
+        return url
+    }
+
+    /// Adds an EXE dropped on the window. Returns whether it was accepted.
+    @discardableResult
+    func addDroppedFiles(_ urls: [URL]) -> Bool {
+        guard let url = droppedExecutable(urls) else { return false }
+        return loader.request(.add(url))
     }
 
     private func launch(_ game: CyderGameRecord) {
