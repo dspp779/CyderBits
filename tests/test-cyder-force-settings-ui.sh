@@ -23,7 +23,8 @@ assert_contains "$ui" "persistDeferredSettings" \
   "running preferences should save immediate settings without committing deferred fields"
 assert_contains "$ui" "deferredChange" \
   "preferences should distinguish deferred session settings from immediate settings"
-assert_contains "$ui" "Winetricks 元件…" "advanced tab should expose the native Winetricks component picker"
+assert_contains "$ui" 'actionRow("Winetricks 元件"' "advanced page should expose the native Winetricks component picker"
+assert_contains "$ui" 'actionButton("選擇元件…", #selector(openWinetricks))' "Winetricks row should open the component picker"
 assert_contains "$ui" "MapleStory WZ 檔案讀取最佳化" "advanced tab should expose the MapleStory WZ read optimization switch"
 assert_contains "$ui" "maplestoryWZCacheChanged" "WZ cache switch should save immediately"
 assert_contains "$ui" "cyderWinetricksComponentGroups" "Winetricks picker should use a curated component catalog"
@@ -87,25 +88,26 @@ assert_contains "$ui" "完整堆疊追蹤" "Wine diagnostics should expose the u
 assert_contains "$ui" "等待與凍結追蹤" "Wine diagnostics should expose the sync profile for freezes"
 assert_contains "$ui" "diagnosticsWarning.isHidden = value.wineDiagnostics == .quiet" "diagnostics warning should hide in quiet mode"
 assert_contains "$ui" "let syncMode = NSPopUpButton()" "global settings should use one synchronization selector"
-assert_contains "$ui" 'row("同步機制", syncMode)' "global settings should label the combined synchronization selector"
-assert_contains "$ui" 'row("Windows 語系", wineLocale)' "general settings should expose the Windows locale selector"
+assert_contains "$ui" 'row("同步機制", syncMode, detail: syncModeDescription)' "global settings should label the combined synchronization selector"
+assert_contains "$ui" 'row("Windows 語系", wineLocale, detail: wineLocaleDescription)' "general settings should expose the Windows locale selector"
 assert_contains "$ui" 'CyderWineLocale.menuCases.map' "locale menu should expose 系統/中文/日文/英文"
 assert_contains "$(cat "$ROOT/scripts/cyder_settings.swift")" 'case .system: return "系統"' "locale menu should label follow-system as 系統"
 assert_contains "$(cat "$ROOT/scripts/cyder_settings.swift")" 'detectedSystemLabel' "系統 should annotate the detected macOS language"
 assert_contains "$ui" "系統目前偵測為" "locale help should show the currently detected language"
 assert_contains "$ui" '"使用\(locale.title) (\(locale.rawValue))"' "a chosen locale should show its name and code"
 assert_contains "$ui" "CyderSyncMode.allCases.map" "sync selector should expose off/MSync/ESync choices"
-assert_contains "$ui" "匯出上次遊戲記錄…" "diagnostics tab should expose last-game export"
-assert_contains "$ui" "清理除錯記錄…" "diagnostics tab should expose debug-log cleanup"
+assert_contains "$ui" 'actionButton("匯出…", #selector(exportLastGameLog))' "diagnostics page should expose last-game export"
+assert_contains "$ui" 'actionButton("清理…", #selector(cleanDebugLogs))' "diagnostics page should expose debug-log cleanup"
+assert_contains "$ui" 'actionButton("恢復…", #selector(resetAll))' "reset all should sit with the diagnostics tools"
 assert_contains "$ui" "⚠ 除錯記錄會快速佔用磁碟空間" "diagnostics tab should show a high-visibility storage warning"
 assert_not_contains "$ui" "打開遊戲庫" "preferences should not expose the game library button"
 assert_contains "$ui" "關閉所有 Windows 程序" "advanced settings should expose stop-all Windows"
-assert_contains "$ui" "修復 Windows 遊戲環境…" "advanced settings should offer a data-preserving repair"
+assert_contains "$ui" 'actionButton("修復…", #selector(rebuildEnvironment))' "advanced settings should offer a data-preserving repair"
 assert_contains "$ui" "完全重設…" "repair dialog should offer reset as a separate, second step"
 assert_contains "$ui" "舊的環境會移到垃圾桶" "reset confirmation should say the old environment stays recoverable"
 assert_not_contains "$ui" "遊戲檔案不會刪除" "reset must not promise that installed games survive"
 assert_contains "$ui" 'private let scrolling = NSSwitch()' "precise scrolling should use a switch"
-assert_contains "$ui" 'row("精準捲動", scrolling)' "general tab should label the precise scrolling switch"
+assert_contains "$ui" 'row("精準捲動", scrolling, detail:' "general tab should label the precise scrolling switch"
 assert_contains "$ui" "打開下載頁面" "missing GPTK install should offer Apple download page"
 assert_contains "$ui" 'installGptkButton.title = "安裝 GPTK…"' "GPTK install button should use a short label"
 assert_contains "$ui" "chooseGptkCandidate" "GPTK install should let the user pick among mounted volumes"
@@ -116,19 +118,15 @@ assert_contains "$ui" '["60", "120", "144", "不限制"]' \
   "frame-rate menu should offer 60/120/144 and unlimited"
 assert_contains "$ui" 'let showFrameRate = backend.usesFrameLimiter' \
   "frame-rate limiter for DXVK families and DXMT"
-assert_contains "$ui" 'labelWithString: "引擎版本"' "general tab should show the installed engine version"
+assert_contains "$ui" 'row("引擎版本", engineVersion)' "general page should show the installed engine version"
 assert_contains "$ui" 'engineVersion.textColor = .secondaryLabelColor' \
   "the engine version value should be gray"
-assert_contains "$ui" 'engineVersion.font = .systemFont(ofSize: 11)' \
-  "the engine version value should use a smaller compact font"
-assert_contains "$ui" 'engineVersion.alignment = .left' \
-  "the engine version value should align to the left"
-assert_contains "$ui" 'private func engineVersionFooter()' \
-  "the engine version should be laid out as a general-tab footer"
-assert_contains "$ui" 'stack.spacing = 8' \
-  "the engine version footer should use a compact title/value gap"
-assert_contains "$ui" 'engineFooterGap.heightAnchor.constraint(equalToConstant: 16)' \
-  "the engine version footer should sit below the regular settings rows"
+assert_contains "$ui" 'engineVersion.alignment = .right' \
+  "the engine version value should sit on the trailing side of its row"
+assert_contains "$ui" 'section("引擎", [' \
+  "the engine version should be its own group on the general page"
+assert_not_contains "$ui" 'private func engineVersionFooter()' \
+  "the engine version footer was replaced by a grouped row"
 assert_not_contains "$ui" "目前已安裝的 Wine engine；開啟 Cyder.app 時會依打包版本升級。" \
   "general tab should not add explanatory text below the engine version"
 assert_contains "$ui" 'let showDxvkFrametimes = backend.usesDxvkTranslation' \
@@ -264,7 +262,8 @@ if [[ "$library_ui" == *'addCyderTitlebarBrand(to: window, title: "遊戲庫"'* 
   echo "ASSERT failed: game library should not show a title-bar brand or content divider" >&2
   exit 1
 fi
-assert_contains "$ui" "width: 560, height: 380" "preferences should use a compact fixed window"
+assert_contains "$ui" "static let windowSize = NSSize(width: 760, height: 560)" "preferences should use a fixed window sized for the sidebar"
+assert_contains "$ui" "styleMask: [.titled, .closable, .fullSizeContentView]" "preferences should not be resizable"
 assert_contains "$library_ui" "if event.clickCount == 2" "only the second click of a sequence should launch"
 assert_contains "$library_ui" "collectionView.visibleItems()" "selection should update visible tiles without replacing them mid-click"
 assert_contains "$library_ui" "toolbarAddButton.isHidden = isEmpty" "top add button should hide for an empty library"
