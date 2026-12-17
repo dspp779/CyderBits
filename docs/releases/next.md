@@ -1,13 +1,30 @@
 # 0.16.0 規劃
 
 > 更新：2026-12-17
-> 狀態：**草稿。** 已納入：A 的 D0、D6（2026-12-17），以及 F 介面改進（已合併到 `main`）。其餘是候選項目，列入不代表會做或會出貨；要做哪些由維護者決定，每項仍需通過驗收才進 release note。上一版的規劃與紀錄見 [0.15.0 規劃](plan-0.15.0.md)（含 0.15.1）。
+> 狀態：**草稿。** 已納入：A 的 D0、D6、E2（[#15](https://github.com/dspp779/CyderBits/issues/15)）（2026-12-17），以及 F 介面改進（已合併到 `main`）。進度見下方清單。其餘是候選項目，列入不代表會做或會出貨；要做哪些由維護者決定，每項仍需通過驗收才進 release note。上一版的規劃與紀錄見 [0.15.0 規劃](plan-0.15.0.md)（含 0.15.1）。
 
 固定前提：
 
 - 需要 macOS 12 以上（0.14 系列是最後支援 macOS 10.15／11 的版本）。
 - 引擎目前是 `CX26.3.0-W11-Cyder014`；DXVK 1.10.3、MoltenVK 1.4.2、DXMT 0.80。
 - DXVK 2 在通過遊戲實測前不出貨。
+
+## 0.16.0 進度
+
+已納入的項目，完成一項勾一項；細節與驗收見各區表格。
+
+- [ ] A／D0：以 0.15 正式 engine 重做新楓之谷首次命中基準（DXMT、DXVK、D3DMetal；WZ 最佳化開／關；每格 3 次冷啟動）
+- [ ] A／D6：「進地圖後先打一隻怪」寫進玩家指南與遊戲提示
+- [ ] A：依 D0 結果決定 D1–D5 做哪些
+- [ ] E2／[#15](https://github.com/dspp779/CyderBits/issues/15)：取得回報環境（macOS／晶片、Cyder 與 engine 版本、客戶端版本、最後正常日期、模式、Retina／DPI、場景）
+- [ ] E2：同遊戲檔、同場景做 `gl → no3d → gl` A/B/A，單開與三開；記錄各程序 CPU 與幀時間中位數、P95／P99、長幀
+- [ ] E2：確認實際載入的 `ddraw.dll` 與 renderer；檢查畫質、縮放、Alt+Enter、最小化／還原
+- [ ] E2：依結果決定是否以 CompatDB `wined3d_renderer: gdi` 套用，並回覆 #15
+- [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
+- [ ] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；修改後尚未在畫面上看過
+- [ ] F1–F4：在 macOS 12–15 各看一次遊戲庫、偏好設定、遊戲選項
+- [ ] F1–F4：在 Intel Mac 看一次
+- [ ] 發布：release note 只寫已驗收的項目
 
 ## 範圍（候選）
 
@@ -38,13 +55,13 @@
 | B1 | [#7](https://github.com/dspp779/CyderBits/issues/7)：Iris Plus 640（macOS 13）以 0.15.1 確認黑畫面與閃爍都已解決 | 2026-12-09 已請回報者測試；0.15.1 只在 HD Graphics 630 上驗證（手動設定同一變數） | 回報者確認，或附上 `last-launch.log` 再處理；確認後關閉 #7 |
 | B2 | [#23](https://github.com/dspp779/CyderBits/issues/23)：macOS 26 的 `wineboot` Segmentation fault（0.15.0 規劃的 B3） | 推測已由 Cyder014 修正，未驗證；2026-12-09 已請回報者測試 0.15.1 | macOS 26 上建立 Windows 環境成功（回報者或自有機器） |
 | B3 | Intel Mac 上強制結束一款真實遊戲（0.15.0 規劃的 B2） | Apple Silicon 已測；Intel 未測 | wineserver 不當掉、下一次啟動正常 |
-| B4 | [#34](https://github.com/dspp779/CyderBits/issues/34)：舊版更新後的圖形更新與「修復」 | 0.15.1 已修（[#35](https://github.com/dspp779/CyderBits/pull/35)），只在 Apple Silicon 以人為破壞的環境測過；App 內「修復」按鈕、Intel Mac 未實測 | 回報者確認，或在 Intel Mac 走一次 App 內「修復」 |
+| B4 | [#34](https://github.com/dspp779/CyderBits/issues/34)：舊版更新後的圖形更新與「修復」 | 0.15.1 已修（[#35](https://github.com/dspp779/CyderBits/pull/35)），只在 Apple Silicon 以人為破壞的環境測過；App 內「修復」按鈕、Intel Mac 未實測。#35 不宣稱修好回報者的情況：仍無法清除時，紀錄會寫出阻擋的程序。2026-12-17：0.16.0 沒有相關修改；#34 上尚未請回報者以 0.15.1 重測（issue 無留言） | 回報者確認，或在 Intel Mac 走一次 App 內「修復」 |
 | B5 | 啟動偵測不計入在其他桌面空間或已縮小的視窗（[launch-detection.md](../launch-detection.md)） | 已列為已知限制 | 決定是否處理；處理則需這兩種情況的測試 |
 | B6 | 發行模式完整測試中 `test-cyder-window-native` 在桌面使用中時因視窗未取得焦點而失敗 | 0.15.0、0.15.1 都遇到；`main` 上同樣失敗 | 測試在非閒置的 Mac 上也穩定，或明確標示需閒置環境 |
 
 ### C. 程式控制第三階段
 
-依據：[程式控制設計](../superpowers/specs/2026-11-20-program-control-design.md)「Phase 3 measurements and decision」。
+依據：[程式控制設計](../superpowers/specs/2026-11-20-program-control-design.md)「Phase 3 measurements and decision」。第一、二階段已在 0.15.0 完成；第三階段只有下表 C1 一項，沒有其他待辦。開始前需維護者決定是否預設開啟，並先量測開啟追蹤時的幀時間。
 
 | 項目 | 內容 | 目前狀態 | 驗收 |
 |---|---|---|---|
@@ -53,6 +70,8 @@
 ### D. DXMT 資源建立與繪圖卡頓（候選）
 
 > 自 [0.15.0 規劃](plan-0.15.0.md) 移入，內容為 2026-10-03 的紀錄；是 A 區 D3 的基礎。第一階段已實作並完成建置與 CPU 測試，GPU 與遊戲驗收未執行。
+>
+> 2026-12-17：10-03 阻擋 GPU 驗收的原因（本機無法執行 x86_64 程式）已不存在：今天以 Developer ID 測試版在本機啟動 Steam（x86_64 Wine）成功。下一步是 resource lab 第一階段的 GPU 驗收（見下方驗收條件）。工作順序與待辦見下方「預計工作與順序」；分析與工具在 engine repo：`docs/maplestory-dxmt-resource-cpu-submit-study.zh-TW.md`、`tools/dxmt-resource-lab/`、`tools/dxmt-resource-study/`。
 
 目標是降低首次使用圖形資源時的 CPU 配置、資料上傳與提交等待成本，並修正已重現的初始化資料遺失。引擎與 renderer 修改在 sibling `cyder-wine-engine` 完成；Cyder 應用層負責驗收後的 engine／graphics payload 匯入與版本整合。
 
@@ -106,7 +125,7 @@
 | 項目 | 內容 | 目前狀態 |
 |---|---|---|
 | E1 | [#12](https://github.com/dspp779/CyderBits/issues/12)：防毒軟體隔離或刪除 Windows DLL，使用者停留在舊版；含 [CitrusGate#3](https://github.com/dspp779/CitrusGate/issues/3) 進入新楓之谷約兩分鐘後的 NGS 錯誤 | 直接原因未驗證 |
-| E2 | [#15](https://github.com/dspp779/CyderBits/issues/15)：BlueCG 以 WineD3D no3d 改善卡頓的 CPU 與幀時間驗證 | 未排定 |
+| E2 | [#15](https://github.com/dspp779/CyderBits/issues/15)：BlueCG 以 WineD3D no3d 改善卡頓的 CPU 與幀時間驗證 | **已納入 0.16.0（2026-12-17）**；步驟見 issue 的「實測工作」與上方進度清單。回報的 CPU 160% → 50% 尚未在 Cyder 受控重測 |
 | E3 | [#10](https://github.com/dspp779/CyderBits/issues/10)：Cities: Skylines II 實際建造、長時間遊玩、Paradox Mods、設定保存未測 | 0.15.0 已支援到新建城市與存讀檔。2026-12-17 決定：下次 CS2 免費遊玩期間補完剩餘測試（需有授權的帳號） |
 | E4 | `last-launch.log` 的 `cmd=` 行會記錄遊戲的啟動參數，回報時可能一併附上；改為遮蔽參數 | 未實作 |
 
