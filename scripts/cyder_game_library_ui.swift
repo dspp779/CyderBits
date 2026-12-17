@@ -8,6 +8,34 @@ private enum CyderLibraryTheme {
     static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
+
+    /// The average colour of an icon, used for the selected tile's glow.
+    /// Transparent pixels are ignored; a grey placeholder yields a soft grey.
+    static func averageColor(of image: NSImage) -> NSColor? {
+        let side = 8
+        guard let bitmap = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+            samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+        image.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+        NSGraphicsContext.restoreGraphicsState()
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, weight: CGFloat = 0
+        for x in 0..<side {
+            for y in 0..<side {
+                guard let color = bitmap.colorAt(x: x, y: y), color.alphaComponent > 0.1 else { continue }
+                let alpha = color.alphaComponent
+                red += color.redComponent * alpha
+                green += color.greenComponent * alpha
+                blue += color.blueComponent * alpha
+                weight += alpha
+            }
+        }
+        guard weight > 0 else { return nil }
+        return NSColor(deviceRed: red / weight, green: green / weight, blue: blue / weight, alpha: 1)
+    }
 }
 
 private enum CyderTitlebarBrandAlignment {
@@ -69,7 +97,7 @@ private func addCyderTitlebarBrand(
     window.addTitlebarAccessoryViewController(accessory)
 }
 
-private func addCyderTitlebarButtons(to window: NSWindow, buttons: [NSButton]) {
+private func addCyderTitlebarButtons(to window: NSWindow, buttons: [NSButton], leading: NSView? = nil) {
     window.title = ""
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
@@ -94,6 +122,16 @@ private func addCyderTitlebarButtons(to window: NSWindow, buttons: [NSButton]) {
         stack.centerYAnchor.constraint(equalTo: titlebar.centerYAnchor),
         stack.leadingAnchor.constraint(greaterThanOrEqualTo: titlebar.leadingAnchor, constant: 8),
     ])
+    if let leading {
+        // AppKit already places the accessory after the traffic lights.
+        leading.translatesAutoresizingMaskIntoConstraints = false
+        titlebar.addSubview(leading)
+        NSLayoutConstraint.activate([
+            leading.leadingAnchor.constraint(equalTo: titlebar.leadingAnchor, constant: 4),
+            leading.centerYAnchor.constraint(equalTo: titlebar.centerYAnchor),
+            leading.trailingAnchor.constraint(lessThanOrEqualTo: stack.leadingAnchor, constant: -10),
+        ])
+    }
 
     let accessory = NSTitlebarAccessoryViewController()
     accessory.view = titlebar
@@ -224,12 +262,124 @@ private func refreshCyderWindowBackground(_ view: NSView?) {
 /// live light/dark switch never needs a relaunch.
 private final class CyderAppearanceView: NSView {
     var onAppearanceChanged: (() -> Void)?
+    /// Set by the library: whether these dropped files would be accepted, and
+    /// the drop itself. Other windows leave them nil and accept no drops.
+    var acceptsDroppedFiles: (([URL]) -> Bool)?
+    var onDropFiles: (([URL]) -> Bool)?
+    private var isDropTargeted = false { didSet { needsDisplay = true } }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         refreshCyderWindowBackground(self)
         onAppearanceChanged?()
     }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard isDropTargeted else { return }
+        // Below the 32 pt title bar, inset like the tiles.
+        let area = NSRect(x: 6, y: 6, width: max(0, bounds.width - 12), height: max(0, bounds.height - 44))
+        let shape = NSBezierPath(roundedRect: area, xRadius: 12, yRadius: 12)
+        NSColor.controlAccentColor.withAlphaComponent(0.08).setFill()
+        shape.fill()
+        NSColor.controlAccentColor.setStroke()
+        shape.lineWidth = 2
+        shape.stroke()
+    }
+
+    private func droppedFiles(_ sender: NSDraggingInfo) -> [URL] {
+        sender.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let accepted = acceptsDroppedFiles?(droppedFiles(sender)) == true
+        isDropTargeted = accepted
+        return accepted ? .copy : []
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        isDropTargeted ? .copy : []
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) { isDropTargeted = false }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        isDropTargeted = false
+        return onDropFiles?(droppedFiles(sender)) == true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { isDropTargeted = false }
+}
+
+/// The empty library's dashed outline: a place to drop an EXE.
+private final class CyderDropZoneView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
+        shape.lineWidth = 1.5
+        shape.setLineDash([6, 4], count: 2, phase: 0)
+        NSColor.tertiaryLabelColor.setStroke()
+        shape.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+/// The capsule in the library's title bar that carries environment and
+/// program status. Drawn rather than layer-filled so colours follow a live
+/// light/dark switch.
+private final class CyderStatusPillView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: bounds.height / 2, yRadius: bounds.height / 2)
+        NSColor.labelColor.withAlphaComponent(CyderLibraryTheme.isDark(effectiveAppearance) ? 0.10 : 0.05).setFill()
+        shape.fill()
+        NSColor.separatorColor.setStroke()
+        shape.lineWidth = 1
+        shape.stroke()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+/// A small filled circle whose colour is a semantic system colour.
+private final class CyderStatusDotView: NSView {
+    var color: NSColor = .systemGreen { didSet { needsDisplay = true } }
+    override var intrinsicContentSize: NSSize { NSSize(width: 8, height: 8) }
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5)).fill()
+    }
+}
+
+/// The bar under the grid: the selected game, its state and its actions.
+private final class CyderSelectionBarView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        NSColor.labelColor.withAlphaComponent(CyderLibraryTheme.isDark(effectiveAppearance) ? 0.04 : 0.025).setFill()
+        bounds.fill()
+        NSColor.separatorColor.setFill()
+        NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
+    }
+
+    override var isFlipped: Bool { false }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+}
+
+private extension CyderEnvironmentReadinessObserver.State {
+    var isFailed: Bool { if case .failed = self { return true }; return false }
 }
 
 private final class CyderGameTileView: NSView {
@@ -244,6 +394,7 @@ private final class CyderGameTileView: NSView {
         }
     }
     var isTileSelected = false { didSet { needsDisplay = true } }
+    var onAppearanceChanged: (() -> Void)?
     private var isHovered = false { didSet { needsDisplay = true } }
     private var trackingAreaRef: NSTrackingArea?
 
@@ -253,19 +404,22 @@ private final class CyderGameTileView: NSView {
         // content sits near the top, so the highlight extends to the top edge
         // while trimming excess space below the title.
         let highlightRect = NSRect(
-            x: bounds.minX + 3,
-            y: bounds.minY + 9,
-            width: max(0, bounds.width - 6),
-            height: max(0, bounds.height - 9)
+            x: bounds.minX + 4,
+            y: bounds.minY + 4,
+            width: max(0, bounds.width - 8),
+            height: max(0, bounds.height - 4)
         )
-        let shape = NSBezierPath(roundedRect: highlightRect, xRadius: 10, yRadius: 10)
+        let shape = NSBezierPath(roundedRect: highlightRect, xRadius: 12, yRadius: 12)
         let dark = CyderLibraryTheme.isDark(effectiveAppearance)
         if isTileSelected {
-            (dark
-                ? NSColor(calibratedWhite: 0.27, alpha: 1)
-                : NSColor(calibratedWhite: 0.84, alpha: 1)
-            ).setFill()
+            // A tint of the system accent, so the selection follows the
+            // user's accent colour instead of a fixed grey block.
+            NSColor.controlAccentColor.withAlphaComponent(dark ? 0.30 : 0.16).setFill()
             shape.fill()
+            NSColor.controlAccentColor.withAlphaComponent(dark ? 0.55 : 0.35).setStroke()
+            let ring = NSBezierPath(roundedRect: highlightRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 11.5, yRadius: 11.5)
+            ring.lineWidth = 1
+            ring.stroke()
         } else if isHovered {
             (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.controlColor.withAlphaComponent(0.72)).setFill()
             shape.fill()
@@ -275,6 +429,7 @@ private final class CyderGameTileView: NSView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+        onAppearanceChanged?()
     }
 
     override func updateTrackingAreas() {
@@ -325,29 +480,36 @@ final class CyderGameTileItem: NSCollectionViewItem {
     private let icon = NSImageView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let status = NSTextField(labelWithString: "")
+    private let runningBadge = NSView()
     private var iconTopConstraint: NSLayoutConstraint!
+    private var glowColor: NSColor?
     private var tile: CyderGameTileView { view as! CyderGameTileView }
     var onClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onContextMenu: (() -> NSMenu?)?
 
     override func loadView() {
-        let tile = CyderGameTileView(frame: NSRect(x: 0, y: 0, width: 96, height: 114))
+        let tile = CyderGameTileView(frame: NSRect(x: 0, y: 0, width: 96, height: CyderGameTileItem.height))
         view = tile
         tile.setAccessibilityElement(true)
         tile.setAccessibilityRole(.button)
 
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
+        // The selected tile's glow is a shadow in the icon's own colour.
+        icon.wantsLayer = true
+        icon.layer?.masksToBounds = false
         nameLabel.alignment = .center
         nameLabel.usesSingleLineMode = false
         nameLabel.maximumNumberOfLines = 2
-        // byTruncatingTail never wraps; byWordWrapping also fails for CJK .lnk
-        // names with no spaces. Wrap by character, then ellipsize line 2.
+        // byTruncatingTail never wraps. Word wrapping keeps Latin names whole
+        // ("Pretty Derby", not "Pre/tty"); CJK text still breaks between
+        // characters under Unicode line breaking, and one word wider than the
+        // tile falls back to a character break. Line 2 is ellipsized.
         if let cell = nameLabel.cell as? NSTextFieldCell {
             cell.wraps = true
             cell.isScrollable = false
-            cell.lineBreakMode = .byCharWrapping
+            cell.lineBreakMode = .byWordWrapping
             cell.truncatesLastVisibleLine = true
         }
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -357,19 +519,31 @@ final class CyderGameTileItem: NSCollectionViewItem {
         status.textColor = .secondaryLabelColor
         status.translatesAutoresizingMaskIntoConstraints = false
 
+        runningBadge.wantsLayer = true
+        runningBadge.layer?.cornerRadius = 6
+        runningBadge.layer?.borderWidth = 2
+        runningBadge.isHidden = true
+        runningBadge.translatesAutoresizingMaskIntoConstraints = false
+        runningBadge.toolTip = "執行中"
+
         tile.addSubview(icon)
+        tile.addSubview(runningBadge)
         tile.addSubview(nameLabel)
         tile.addSubview(status)
-        iconTopConstraint = icon.topAnchor.constraint(equalTo: tile.topAnchor, constant: 6)
+        iconTopConstraint = icon.topAnchor.constraint(equalTo: tile.topAnchor, constant: 12)
         NSLayoutConstraint.activate([
             icon.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
             iconTopConstraint,
-            icon.widthAnchor.constraint(equalToConstant: 52),
-            icon.heightAnchor.constraint(equalToConstant: 52),
-            nameLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -6),
-            nameLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 4),
-            nameLabel.heightAnchor.constraint(equalToConstant: 28),
+            icon.widthAnchor.constraint(equalToConstant: CyderGameTileItem.iconSize),
+            icon.heightAnchor.constraint(equalToConstant: CyderGameTileItem.iconSize),
+            runningBadge.widthAnchor.constraint(equalToConstant: 12),
+            runningBadge.heightAnchor.constraint(equalToConstant: 12),
+            runningBadge.centerXAnchor.constraint(equalTo: icon.trailingAnchor, constant: -4),
+            runningBadge.centerYAnchor.constraint(equalTo: icon.bottomAnchor, constant: -4),
+            nameLabel.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 8),
+            nameLabel.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -8),
+            nameLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 6),
+            nameLabel.heightAnchor.constraint(equalToConstant: 30),
             status.leadingAnchor.constraint(equalTo: tile.leadingAnchor, constant: 6),
             status.trailingAnchor.constraint(equalTo: tile.trailingAnchor, constant: -6),
             status.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 1),
@@ -377,6 +551,34 @@ final class CyderGameTileItem: NSCollectionViewItem {
         tile.onClick = { [weak self] in self?.onClick?() }
         tile.onDoubleClick = { [weak self] in self?.onDoubleClick?() }
         tile.onContextMenu = { [weak self] in self?.onContextMenu?() }
+        tile.onAppearanceChanged = { [weak self] in self?.refreshDecorations() }
+    }
+
+    static let iconSize: CGFloat = 64
+    static let height: CGFloat = 132
+
+    /// A green dot on the icon while the game runs.
+    func setRunning(_ running: Bool) {
+        runningBadge.isHidden = !running
+        tile.setAccessibilityValue([isSelected ? "已選取" : nil, running ? "執行中" : nil].compactMap { $0 }.joined(separator: "，"))
+    }
+
+    private func refreshDecorations() {
+        tile.effectiveAppearance.performAsCurrentDrawingAppearance {
+            runningBadge.layer?.backgroundColor = NSColor.systemGreen.cgColor
+            runningBadge.layer?.borderColor = NSColor.windowBackgroundColor.cgColor
+            // NSView.shadow, not the backing layer's shadow properties:
+            // AppKit owns that layer and resets them when it redisplays.
+            if isSelected, let glowColor {
+                let glow = NSShadow()
+                glow.shadowColor = glowColor.withAlphaComponent(CyderLibraryTheme.isDark(tile.effectiveAppearance) ? 0.75 : 0.55)
+                glow.shadowBlurRadius = 12
+                glow.shadowOffset = NSSize(width: 0, height: -3)
+                icon.shadow = glow
+            } else {
+                icon.shadow = nil
+            }
+        }
     }
 
     override func viewDidLayout() {
@@ -390,6 +592,7 @@ final class CyderGameTileItem: NSCollectionViewItem {
     func configure(record: CyderGameRecord, independent: Bool, readOnly: Bool, image: NSImage?) {
         tile.resetInteractionState()
         icon.image = image
+        glowColor = image.flatMap(CyderLibraryTheme.averageColor(of:))
         icon.toolTip = record.executablePath
         nameLabel.stringValue = record.displayName
         tile.setAccessibilityLabel(record.displayName)
@@ -399,8 +602,10 @@ final class CyderGameTileItem: NSCollectionViewItem {
         nameLabel.font = .systemFont(ofSize: 11, weight: independent ? .semibold : .regular)
         status.stringValue = independent ? "獨立設定" : ""
         status.isHidden = !independent
-        iconTopConstraint.constant = independent ? 6 : 10
+        iconTopConstraint.constant = independent ? 8 : 12
         tile.isTileSelected = isSelected
+        runningBadge.isHidden = true
+        refreshDecorations()
     }
 
     func setInteractionEnabled(_ enabled: Bool) { tile.isInteractionEnabled = enabled }
@@ -414,7 +619,8 @@ final class CyderGameTileItem: NSCollectionViewItem {
         didSet {
             if isViewLoaded {
                 tile.isTileSelected = isSelected
-                tile.setAccessibilityValue(isSelected ? "已選取" : "")
+                setRunning(!runningBadge.isHidden)
+                refreshDecorations()
             }
         }
     }
@@ -439,7 +645,7 @@ private final class CyderLibraryCollectionView: NSCollectionView {
 /// A compact five-column grid. Every game owns one fifth of the available row
 /// and incomplete rows continue from the leading edge.
 private final class CyderFiveColumnGridLayout: NSCollectionViewLayout {
-    private let itemHeight: CGFloat = 114
+    private let itemHeight: CGFloat = CyderGameTileItem.height
     private let horizontalPadding: CGFloat = 10
     private let topPadding: CGFloat = 10
     private let bottomPadding: CGFloat = 10
@@ -1805,6 +2011,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
     private let environmentButton = NSButton()
     private let environmentProgress = NSProgressIndicator()
     private let environmentControls = NSStackView()
+    private let statusPill = CyderStatusPillView()
+    private let statusDot = CyderStatusDotView()
+    private var programActivity = CyderLifecycle.ProgramActivity()
     private var environmentState = CyderEnvironmentReadinessObserver.State.checking
     private let recoveryNotice = NSStackView()
     private var recoveryHeight: NSLayoutConstraint?
@@ -1822,6 +2031,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         let progressMessage = state == .current(.notPrepared) ? "正在初始化環境…" : presentation.message
         environmentStatus.stringValue = readOnly ? "目前僅可瀏覽；啟動與修改暫不可用" : (progressMessage ?? "")
         environmentStatus.isHidden = !readOnly && progressMessage == nil
+        environmentStatus.textColor = state.isFailed && !readOnly ? .systemRed : .secondaryLabelColor
         environmentStatus.toolTip = environmentStatus.stringValue
         let engineUpdate = state == .current(.needsUpdate)
         environmentButton.title = engineUpdate ? "有可用的引擎更新" : (state == .current(.needsBootstrapUpdate) ? "完成環境準備" : "重新檢查")
@@ -1834,7 +2044,27 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         if environmentBusy && !readOnly { environmentProgress.startAnimation(nil) }
         else { environmentProgress.stopAnimation(nil) }
         environmentControls.isHidden = !readOnly && progressMessage == nil && !presentation.showsButton
+        refreshStatusPill()
         refreshInteractionAvailability()
+    }
+
+    /// One capsule for environment and program status. An environment state
+    /// that needs attention always shows; the program count joins it when
+    /// something runs, and an idle, ready library reads 環境已就緒.
+    private func refreshStatusPill() {
+        let environmentShown = !environmentControls.isHidden
+        let idle = programActivity == CyderLifecycle.ProgramActivity()
+        activityStatus.stringValue = idle ? "環境已就緒" : programActivity.summary
+        activityStatus.toolTip = idle ? nil : programActivity.summary
+        activityStatus.setAccessibilityLabel(idle ? "環境已就緒" : "Windows 程式狀態，" + programActivity.summary)
+        activityStatus.isHidden = idle && environmentShown
+        let busy = !environmentProgress.isHidden
+        statusDot.isHidden = busy
+        if readOnly { statusDot.color = .tertiaryLabelColor }
+        else if environmentState.isFailed { statusDot.color = .systemRed }
+        else if environmentShown { statusDot.color = .systemOrange }
+        else if programActivity.running > 0 || idle { statusDot.color = .systemGreen }
+        else { statusDot.color = .tertiaryLabelColor }
     }
 
     private func refreshInteractionAvailability() {
@@ -1864,7 +2094,11 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
     private let iconStore = CyderGameIconStore.shared
     private let collectionView = CyderLibraryCollectionView()
     private let selectionRow = NSStackView()
+    private let selectionBar = CyderSelectionBarView()
+    private var selectionBarHeight: NSLayoutConstraint?
+    private let selectionIcon = NSImageView()
     private let selectionTitle = NSTextField(labelWithString: "")
+    private let selectionSubtitle = NSTextField(labelWithString: "")
     private let selectionOptionsButton = NSButton()
     private let selectionLaunchButton = NSButton()
     private let selectionEndButton = NSButton()
@@ -1885,9 +2119,37 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         // After a 結束 the program did not follow, offer 強制結束 (still confirmed).
         selectionEndButton.title = phase == .notResponding ? "強制結束…" : "結束…"
         selectionEndButton.toolTip = phase == .notResponding ? "立即結束，未儲存的進度會遺失；會先詢問。" : "像按下視窗的關閉鈕一樣結束；會先詢問。"
-        let name = selectedGame?.displayName ?? ""
         let word = phase == .notResponding ? "沒有回應" : (phase == .closing ? "正在結束…" : "執行中")
-        selectionTitle.stringValue = running ? "\(name)・\(word)" : name
+        if let game = selectedGame {
+            selectionTitle.stringValue = game.displayName
+            selectionTitle.textColor = .labelColor
+            selectionIcon.image = readOnly ? NSImage(systemSymbolName: "gamecontroller.fill", accessibilityDescription: nil) : iconStore.image(for: game)
+            selectionIcon.isHidden = false
+            if running {
+                selectionSubtitle.stringValue = word
+                selectionSubtitle.textColor = phase == .notResponding ? .systemOrange : (phase == .closing ? .secondaryLabelColor : .systemGreen)
+                selectionSubtitle.toolTip = nil
+            } else {
+                let path = (game.executablePath as NSString).abbreviatingWithTildeInPath
+                selectionSubtitle.stringValue = independentIDs.contains(game.id) ? "獨立設定 · " + path : path
+                selectionSubtitle.textColor = .secondaryLabelColor
+                selectionSubtitle.toolTip = game.executablePath
+            }
+        } else {
+            selectionTitle.stringValue = games.isEmpty ? "" : "尚未選取遊戲"
+            selectionTitle.textColor = .secondaryLabelColor
+            selectionSubtitle.stringValue = games.isEmpty || readOnly ? "" : "按兩下遊戲即可啟動"
+            selectionSubtitle.textColor = .tertiaryLabelColor
+            selectionSubtitle.toolTip = nil
+            selectionIcon.image = nil
+            selectionIcon.isHidden = true
+        }
+        selectionTitle.setAccessibilityLabel(running ? "\(selectionTitle.stringValue)，\(word)" : selectionTitle.stringValue)
+        collectionView.visibleItems().forEach { item in
+            guard let tile = item as? CyderGameTileItem, let path = collectionView.indexPath(for: item),
+                  games.indices.contains(path.item) else { return }
+            tile.setRunning(runningLaunch?(games[path.item].executableURL) != nil)
+        }
         refreshInteractionAvailability()
     }
     @objc private func endSelection() {
@@ -1915,10 +2177,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
     private let toolbarRefreshButton = NSButton()
     private let toolbarAddButton = NSButton()
     private let activityStatus = NSTextField(labelWithString: "")
-    func updateProgramActivity(_ summary: String) {
-        activityStatus.stringValue = summary.replacingOccurrences(of: " · ", with: "\n")
-        activityStatus.toolTip = summary
-        activityStatus.setAccessibilityLabel("Windows 程式狀態，" + summary)
+    func updateProgramActivity(_ activity: CyderLifecycle.ProgramActivity) {
+        programActivity = activity
+        refreshStatusPill()
     }
     convenience init(loader: CyderLibraryLoader? = nil, readOnly: Bool = false) {
         let window = NSWindow(
@@ -2002,6 +2263,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         refreshCyderWindowBackground(content)
         if let appearanceRoot = content as? CyderAppearanceView {
             appearanceRoot.onAppearanceChanged = { [weak self] in self?.refreshAppearance() }
+            appearanceRoot.acceptsDroppedFiles = { [weak self] in self?.droppedExecutable($0) != nil }
+            appearanceRoot.onDropFiles = { [weak self] in self?.addDroppedFiles($0) == true }
+            appearanceRoot.registerForDraggedTypes([.fileURL])
         }
 
         configureCollectionView()
@@ -2032,7 +2296,8 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         )
         addCyderTitlebarButtons(
             to: window,
-            buttons: [toolbarPreferencesButton, toolbarRefreshButton, toolbarAddButton]
+            buttons: [toolbarPreferencesButton, toolbarRefreshButton, toolbarAddButton],
+            leading: statusPill
         )
 
         let emptyIcon = NSImageView(image: NSImage(systemSymbolName: "gamecontroller", accessibilityDescription: nil) ?? NSImage())
@@ -2048,10 +2313,31 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyAddButton.target = self; emptyAddButton.action = #selector(addGame)
         emptyAddButton.imagePosition = .imageLeading
         emptyAddButton.bezelStyle = .rounded
-        emptyState.setViews([emptyIcon, emptyTitle, emptyDescription, emptyAddButton], in: .top)
+        emptyAddButton.controlSize = .large
+        emptyAddButton.bezelColor = .controlAccentColor
+        let emptyDropHint = NSTextField(labelWithString: "也可以把 EXE 拖到這裡")
+        emptyDropHint.font = .systemFont(ofSize: 11)
+        emptyDropHint.textColor = .tertiaryLabelColor
+        let emptyContent = NSStackView(views: [emptyIcon, emptyTitle, emptyDescription, emptyAddButton, emptyDropHint])
+        emptyContent.orientation = .vertical
+        emptyContent.alignment = .centerX
+        emptyContent.spacing = 9
+        emptyContent.setCustomSpacing(14, after: emptyDescription)
+        emptyContent.setCustomSpacing(12, after: emptyAddButton)
+        emptyContent.translatesAutoresizingMaskIntoConstraints = false
+        let dropZone = CyderDropZoneView()
+        dropZone.translatesAutoresizingMaskIntoConstraints = false
+        dropZone.addSubview(emptyContent)
+        NSLayoutConstraint.activate([
+            emptyContent.topAnchor.constraint(equalTo: dropZone.topAnchor, constant: 28),
+            emptyContent.bottomAnchor.constraint(equalTo: dropZone.bottomAnchor, constant: -24),
+            emptyContent.leadingAnchor.constraint(equalTo: dropZone.leadingAnchor, constant: 40),
+            emptyContent.trailingAnchor.constraint(equalTo: dropZone.trailingAnchor, constant: -40),
+            dropZone.widthAnchor.constraint(greaterThanOrEqualToConstant: 300),
+        ])
+        emptyState.setViews([dropZone], in: .top)
         emptyState.orientation = .vertical
         emptyState.alignment = .centerX
-        emptyState.spacing = 9
         emptyState.isHidden = true
         emptyState.translatesAutoresizingMaskIntoConstraints = false
 
@@ -2068,44 +2354,84 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         selectionEndButton.target = self; selectionEndButton.action = #selector(endSelection)
         selectionEndButton.toolTip = "像按下視窗的關閉鈕一樣結束；會先詢問。"
         selectionEndButton.isHidden = true
-        selectionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-        selectionTitle.lineBreakMode = .byTruncatingTail
-        selectionTitle.alignment = .right
-        selectionTitle.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(selectionTitle)
         // NSButton() has no bezel style: macOS 26+ treats that as automatic,
         // older macOS draws a flat square box. Set it explicitly.
         for button in [selectionOptionsButton, selectionEndButton, selectionLaunchButton] {
             button.bezelStyle = .rounded
+            button.controlSize = .large
         }
+        // The one primary action. An accent bezel, not keyEquivalent "\r":
+        // a key equivalent would fire before the grid's Return handling and
+        // skip its key-repeat guard.
+        selectionLaunchButton.bezelColor = .controlAccentColor
         selectionRow.setViews([selectionOptionsButton, selectionEndButton, selectionLaunchButton], in: .trailing)
         selectionRow.spacing = 8
         selectionRow.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(selectionRow)
+
+        selectionIcon.imageScaling = .scaleProportionallyUpOrDown
+        selectionIcon.translatesAutoresizingMaskIntoConstraints = false
+        selectionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        selectionTitle.lineBreakMode = .byTruncatingTail
+        selectionSubtitle.font = .systemFont(ofSize: 11)
+        selectionSubtitle.lineBreakMode = .byTruncatingMiddle
+        for label in [selectionTitle, selectionSubtitle] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
+        let selectionText = NSStackView(views: [selectionTitle, selectionSubtitle])
+        selectionText.orientation = .vertical
+        selectionText.alignment = .leading
+        selectionText.spacing = 1
+        selectionText.translatesAutoresizingMaskIntoConstraints = false
+        selectionBar.translatesAutoresizingMaskIntoConstraints = false
+        selectionBarHeight = selectionBar.heightAnchor.constraint(equalToConstant: 60)
+        selectionBar.addSubview(selectionIcon)
+        selectionBar.addSubview(selectionText)
+        selectionBar.addSubview(selectionRow)
+        content.addSubview(selectionBar)
+
         environmentStatus.font = .systemFont(ofSize: 11)
         environmentStatus.textColor = .secondaryLabelColor
-        environmentStatus.maximumNumberOfLines = 2
+        environmentStatus.maximumNumberOfLines = 1
         environmentStatus.lineBreakMode = .byTruncatingTail
         environmentStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         environmentButton.target = self; environmentButton.action = #selector(prepareEnvironment)
         environmentButton.bezelStyle = .rounded
+        environmentButton.controlSize = .small
         environmentButton.font = .systemFont(ofSize: 11)
         environmentProgress.style = .spinning
         environmentProgress.controlSize = .small
         environmentProgress.setAccessibilityLabel("正在準備 Windows 環境")
-        environmentProgress.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        environmentProgress.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        environmentProgress.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        environmentProgress.heightAnchor.constraint(equalToConstant: 14).isActive = true
         environmentControls.setViews([environmentProgress, environmentStatus, environmentButton], in: .leading)
         environmentControls.orientation = .horizontal; environmentControls.spacing = 6
-        environmentControls.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(environmentControls)
-        activityStatus.font = .monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+        environmentControls.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        activityStatus.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         activityStatus.textColor = .secondaryLabelColor
-        activityStatus.alignment = .center
-        activityStatus.maximumNumberOfLines = 2
+        activityStatus.maximumNumberOfLines = 1
         activityStatus.lineBreakMode = .byTruncatingTail
-        activityStatus.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(activityStatus)
+        activityStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // Text keeps its full width while the title bar has room and
+        // truncates (full text in the tooltip) only when it does not.
+        for label in [environmentStatus, activityStatus] {
+            label.setContentCompressionResistancePriority(NSLayoutConstraint.Priority(300), for: .horizontal)
+        }
+        let pillContent = NSStackView(views: [statusDot, environmentControls, activityStatus])
+        pillContent.setHuggingPriority(.defaultLow, for: .horizontal)
+        pillContent.orientation = .horizontal
+        pillContent.alignment = .centerY
+        pillContent.spacing = 7
+        pillContent.translatesAutoresizingMaskIntoConstraints = false
+        statusPill.addSubview(pillContent)
+        NSLayoutConstraint.activate([
+            statusPill.heightAnchor.constraint(equalToConstant: 22),
+            pillContent.leadingAnchor.constraint(equalTo: statusPill.leadingAnchor, constant: 9),
+            pillContent.trailingAnchor.constraint(equalTo: statusPill.trailingAnchor, constant: -10),
+            pillContent.centerYAnchor.constraint(equalTo: statusPill.centerYAnchor),
+            statusDot.widthAnchor.constraint(equalToConstant: 8),
+            statusDot.heightAnchor.constraint(equalToConstant: 8),
+        ])
+
         let recoveryLogs = NSButton(title: "上次未正常結束 · 查看記錄", target: self, action: #selector(openRecoveryLogs))
         recoveryLogs.bezelStyle = .rounded
         let dismissRecovery = NSButton(title: "關閉提示", target: self, action: #selector(dismissRecoveryNotice))
@@ -2126,29 +2452,30 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
             recoveryHeight!,
             scroll.topAnchor.constraint(equalTo: recoveryNotice.bottomAnchor),
             scroll.bottomAnchor.constraint(equalTo: loadStatus.topAnchor, constant: -4),
-            loadStatus.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            loadStatus.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            loadStatus.bottomAnchor.constraint(equalTo: selectionTitle.topAnchor, constant: -4),
-            selectionTitle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            selectionTitle.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            selectionTitle.bottomAnchor.constraint(equalTo: selectionRow.topAnchor, constant: -4),
-            selectionTitle.heightAnchor.constraint(equalToConstant: 18),
-            selectionRow.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
-            selectionRow.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -8),
-            selectionRow.heightAnchor.constraint(equalToConstant: 28),
-            activityStatus.centerXAnchor.constraint(equalTo: content.centerXAnchor),
-            activityStatus.centerYAnchor.constraint(equalTo: selectionRow.centerYAnchor),
-            activityStatus.widthAnchor.constraint(lessThanOrEqualToConstant: 140),
-            activityStatus.trailingAnchor.constraint(lessThanOrEqualTo: selectionRow.leadingAnchor, constant: -6),
-            environmentControls.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
-            environmentControls.trailingAnchor.constraint(lessThanOrEqualTo: activityStatus.leadingAnchor, constant: -6),
-            environmentControls.centerYAnchor.constraint(equalTo: selectionRow.centerYAnchor),
-            environmentControls.heightAnchor.constraint(lessThanOrEqualToConstant: 32),
+            loadStatus.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            loadStatus.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            loadStatus.bottomAnchor.constraint(equalTo: selectionBar.topAnchor, constant: -4),
+            selectionBar.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            selectionBar.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            selectionBar.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            selectionBarHeight!,
+            selectionIcon.leadingAnchor.constraint(equalTo: selectionBar.leadingAnchor, constant: 14),
+            selectionIcon.centerYAnchor.constraint(equalTo: selectionBar.centerYAnchor),
+            selectionIcon.widthAnchor.constraint(equalToConstant: 36),
+            selectionIcon.heightAnchor.constraint(equalToConstant: 36),
+            selectionText.leadingAnchor.constraint(equalTo: selectionIcon.trailingAnchor, constant: 10),
+            selectionText.centerYAnchor.constraint(equalTo: selectionBar.centerYAnchor),
+            selectionText.trailingAnchor.constraint(lessThanOrEqualTo: selectionRow.leadingAnchor, constant: -12),
+            selectionRow.trailingAnchor.constraint(equalTo: selectionBar.trailingAnchor, constant: -14),
+            selectionRow.centerYAnchor.constraint(equalTo: selectionBar.centerYAnchor),
             emptyState.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
             emptyState.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
             emptyState.leadingAnchor.constraint(greaterThanOrEqualTo: scroll.leadingAnchor, constant: 20),
             emptyState.trailingAnchor.constraint(lessThanOrEqualTo: scroll.trailingAnchor, constant: -20),
         ])
+        selectionRow.setHuggingPriority(.required, for: .horizontal)
+        selectionRow.setContentCompressionResistancePriority(.required, for: .horizontal)
+        refreshStatusPill()
     }
 
     private func configureCollectionView() {
@@ -2175,6 +2502,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyState.isHidden = !isEmpty || !hasSnapshot
         collectionView.isHidden = isEmpty
         toolbarAddButton.isHidden = isEmpty && hasSnapshot
+        // An empty library has nothing to select: its own 加入遊戲 is the action.
+        selectionBar.isHidden = isEmpty && hasSnapshot
+        selectionBarHeight?.constant = selectionBar.isHidden ? 0 : 60
         DispatchQueue.main.async { [weak self] in
             self?.collectionView.collectionViewLayout?.invalidateLayout()
         }
@@ -2206,6 +2536,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         item.configure(record: game, independent: independentIDs.contains(game.id), readOnly: readOnly, image: readOnly ? (NSImage(systemSymbolName: "gamecontroller.fill", accessibilityDescription: nil) ?? NSImage()) : iconStore.image(for: game))
         item.setInteractionEnabled(canInteract)
         item.isSelected = game.id == selectedGameID
+        item.setRunning(runningLaunch?(game.executableURL) != nil)
         return item
     }
 
@@ -2295,6 +2626,21 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         }
         guard panel.runModal() == .OK, canMutate, let url = panel.url else { return }
         loader.request(.add(url))
+    }
+
+    /// The one EXE a drop would add, under the same rules as 加入遊戲.
+    private func droppedExecutable(_ urls: [URL]) -> URL? {
+        // Not while the modal 遊戲選項 window is up: a drop bypasses buttons.
+        guard canMutate, !loader.isBusy, gameSettingsController == nil, urls.count == 1, let url = urls.first,
+              url.isFileURL, url.pathExtension.lowercased() == "exe" else { return nil }
+        return url
+    }
+
+    /// Adds an EXE dropped on the window. Returns whether it was accepted.
+    @discardableResult
+    func addDroppedFiles(_ urls: [URL]) -> Bool {
+        guard let url = droppedExecutable(urls) else { return false }
+        return loader.request(.add(url))
     }
 
     private func launch(_ game: CyderGameRecord) {
