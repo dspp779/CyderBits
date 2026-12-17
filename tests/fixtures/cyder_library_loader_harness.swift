@@ -130,6 +130,8 @@ tile.onDoubleClick?()
 guard let context = tile.onContextMenu?() else { fputs("FAIL missing read-only context menu\n", stderr); exit(1) }
 precondition(context.items[0].isEnabled == false && context.items[1].isEnabled == false)
 precondition(forbiddenActions == 0, "read-only UI invoked a mutation/launch callback")
+precondition(!readonlyController.addDroppedFiles([exe]), "read-only library accepted a dropped EXE")
+precondition(forbiddenActions == 0 && !readonlyLoader.isBusy)
 readonlyController.quiesce(); readonlyController.close()
 
 // Exercise the actual context-menu targets with stalled filesystem and
@@ -194,7 +196,7 @@ precondition(!fileCollection.isSelectable, "fresh environment was interactive be
 let pendingButtons = views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSButton }
 precondition(pendingButtons.filter { $0.title == "初始化環境" }.allSatisfy { $0.isHidden })
 precondition(pendingButtons.filter { ["遊戲選項…", "啟動遊戲"].contains($0.title) }.allSatisfy { !$0.isEnabled })
-precondition(views(fileController.window!.contentView!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
+precondition(views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
 fileController.updateEnvironmentState(.current(.needsUpdate))
 let allFileButtons = views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSButton }
 let updateLink = allFileButtons.first { $0.title == "有可用的引擎更新" }!
@@ -217,7 +219,7 @@ fileController.window!.contentView!.layoutSubtreeIfNeeded()
 for visible in fileCollection.visibleItems() {
     precondition(!visible.view.accessibilityPerformPress(), "disabled icon accepted accessibility press")
 }
-precondition(views(fileController.window!.contentView!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
+precondition(views(fileController.window!.contentView!.superview!).compactMap { $0 as? NSProgressIndicator }.contains { !$0.isHidden })
 fileController.updateEnvironmentState(.failed("fixture update failed; manual retry"))
 let retryUpdate = allFileButtons.first { $0.title == "重試" }!
 precondition(retryUpdate.isEnabled)
@@ -227,17 +229,69 @@ fileController.updateEnvironmentState(.current(.ready))
 precondition(launchButton.isEnabled && fileCollection.isSelectable)
 pressReturn(repeated: false)
 precondition(launched.count == beforeBlocked + 1, "success did not restore launch interaction")
-// The selected name stays in its own row; counter center never follows it.
-fileController.updateProgramActivity("執行中 123 · 啟動器 45")
+// Title-bar status pill: an idle, ready library says so; program counts and
+// actionable environment states share the pill and never hide each other.
+let frameView = fileController.window!.contentView!.superview!
+func titleBarLabel(_ text: String) -> NSTextField? {
+    views(frameView).compactMap { $0 as? NSTextField }.first { $0.stringValue == text && !$0.isHiddenOrHasHiddenAncestor }
+}
+fileController.updateProgramActivity(CyderLifecycle.ProgramActivity())
+precondition(titleBarLabel("環境已就緒") != nil, "idle ready library did not say 環境已就緒")
+var busyActivity = CyderLifecycle.ProgramActivity()
+busyActivity.running = 123; busyActivity.launchers = 45
+fileController.updateProgramActivity(busyActivity)
 fileController.window!.setContentSize(NSSize(width: 500, height: 320))
 let content = fileController.window!.contentView!
+frameView.layoutSubtreeIfNeeded()
+let activity = views(frameView).compactMap { $0 as? NSTextField }.first { $0.toolTip == "執行中 123 · 啟動器 45" }!
+precondition(!activity.isHiddenOrHasHiddenAncestor && !views(content).contains(activity), "activity is not in the title bar")
+let activityFrame = activity.convert(activity.bounds, to: nil)
+let titleBarButtons = views(frameView).compactMap { $0 as? NSButton }.filter { ["偏好設定", "重新整理遊戲庫", "加入遊戲"].contains($0.toolTip ?? "") }
+precondition(titleBarButtons.count == 3)
+for button in titleBarButtons {
+    precondition(!activityFrame.intersects(button.convert(button.bounds, to: nil)), "status pill overlaps a title-bar button")
+}
+fileController.updateEnvironmentState(.failed("fixture failure"))
+precondition(!retryUpdate.isHiddenOrHasHiddenAncestor && !activity.isHiddenOrHasHiddenAncestor,
+             "a running count hid an actionable environment state")
+fileController.updateEnvironmentState(.current(.ready))
+// Selection bar: the selected game's name and state beside its actions.
+fileController.runningLaunch = { $0 == fileGame.executableURL ? "fixture-launch" : nil }
+fileController.programClosePhase = { _ in .none }
+fileTile.onClick?()
+fileController.refreshRunningState()
 content.layoutSubtreeIfNeeded()
-let activity = views(content).compactMap { $0 as? NSTextField }.first { $0.toolTip == "執行中 123 · 啟動器 45" }!
-let center = activity.convert(activity.bounds, to: content)
+let barTitle = views(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!
+precondition(views(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "執行中" && !$0.isHidden })
+let barTitleFrame = barTitle.convert(barTitle.bounds, to: content)
 let right = launchButton.convert(launchButton.bounds, to: content)
-precondition(abs(center.midX - content.bounds.midX) < 1 && center.maxX < right.minX)
-precondition(!center.intersects(right), "counter overlaps right launch action")
-print("PASS environment UI: update link, real disabled buttons/targets/menus/keyboard/AX, progress, failed retry, success restore, centered compact footer")
+precondition(launchButton.title == "顯示" && content.bounds.contains(right), "launch action left the window")
+precondition(!barTitleFrame.intersects(right) && barTitleFrame.maxX <= right.minX, "selected name overlaps the actions")
+precondition(abs(barTitleFrame.midY - right.midY) < 12, "selected name is not beside its actions")
+func liveTile(_ index: Int) -> CyderGameTileItem { fileCollection.item(at: IndexPath(item: index, section: 0)) as! CyderGameTileItem }
+precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "running tile is not announced")
+precondition(liveTile(1).view.accessibilityValue() as? String ?? "" == "", "idle tile is announced as running")
+// A tile made again by a reload keeps its running dot.
+fileController.prepareForDisplay()
+pump { !fileLoader.isBusy }
+content.layoutSubtreeIfNeeded()
+precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "reload dropped the running dot")
+fileController.runningLaunch = nil
+fileController.refreshRunningState()
+precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibilityValue() as? String == "已選取")
+// Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
+let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
+precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)
+let savedName = nameCell.stringValue
+let oneLine = nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 1_000)).height
+nameCell.stringValue = "仙劍奇俠傳四完整版加強重製紀念版本合輯"
+precondition(nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 80, height: 1_000)).height > oneLine * 1.8,
+             "a CJK name with no spaces did not wrap")
+nameCell.stringValue = "Umamusume Pretty Derby"
+precondition(nameCell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 80, height: 1_000)).height < oneLine * 2.5,
+             "a spaced Latin name broke into more than two lines")
+nameCell.stringValue = savedName
+print("PASS environment UI: update link, real disabled buttons/targets/menus/keyboard/AX, progress, failed retry, success restore, title-bar status pill, selection bar")
 
 
 func contextAction(_ tile: CyderGameTileItem, _ title: String) {
@@ -345,6 +399,63 @@ pump { largeFailureFinished }
 print("PASS installer: actual native child, 128 KiB stderr drained with 64 KiB tail, main completion, no Applications writes")
 print("PASS file actions: actual menu, off-main stalled read, one physical worker, deadline/selection/quit fences, installer late result and asynchronous preflight")
 
+// Drag and drop: one .exe, through the same gates and add path as 加入遊戲.
+let dropLock = NSLock()
+var dropped: [URL] = []
+let dropLoader = CyderLibraryLoader(read: { operation in
+    if case .add(let url) = operation { dropLock.lock(); dropped.append(url); dropLock.unlock() }
+    return .init(games: [], independentIDs: [])
+})
+let dropController = CyderGameLibraryWindowController(loader: dropLoader)
+precondition(dropController.window!.contentView!.registeredDraggedTypes.contains(.fileURL), "library does not accept file drops")
+dropController.updateEnvironmentState(.current(.notPrepared))
+precondition(!dropController.addDroppedFiles([exe]), "drop accepted before the environment was ready")
+dropController.updateEnvironmentState(.current(.ready))
+dropController.showWindow(nil); dropController.prepareForDisplay()
+pump { !dropLoader.isBusy }
+precondition(!dropController.addDroppedFiles([root.appendingPathComponent("notes.txt")]), "drop accepted a non-EXE")
+precondition(!dropController.addDroppedFiles([exe, exe]), "drop accepted several files at once")
+precondition(!dropController.addDroppedFiles([URL(string: "https://example.invalid/game.exe")!]), "drop accepted a web URL")
+precondition(dropController.addDroppedFiles([root.appendingPathComponent("UPPER.EXE")]), "drop refused an upper-case .EXE")
+precondition(!dropController.addDroppedFiles([exe]), "drop accepted while the library was busy")
+pump { !dropLoader.isBusy }
+dropLock.lock(); let droppedNow = dropped; dropLock.unlock()
+precondition(droppedNow == [root.appendingPathComponent("UPPER.EXE")], "drop did not go through the add path once")
+precondition(views(dropController.window!.contentView!).contains { ($0 as? NSTextField)?.stringValue == "也可以把 EXE 拖到這裡" })
+// The real AppKit entry points, with a private pasteboard.
+final class FixtureDrag: NSObject, NSDraggingInfo {
+    let pasteboard: NSPasteboard
+    init(_ urls: [URL]) {
+        pasteboard = NSPasteboard(name: NSPasteboard.Name("cyder-fixture-\(UUID().uuidString)"))
+        pasteboard.clearContents(); pasteboard.writeObjects(urls as [NSURL])
+    }
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { pasteboard }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+}
+let dropRoot = dropController.window!.contentView!
+precondition(dropRoot.draggingEntered(FixtureDrag([root.appendingPathComponent("notes.txt")])) == [], "drag offered to accept a non-EXE")
+let realDrag = FixtureDrag([root.appendingPathComponent("Dragged.exe")])
+precondition(dropRoot.draggingEntered(realDrag) == .copy, "drag refused one EXE")
+precondition(dropRoot.performDragOperation(realDrag), "drop of one EXE failed")
+pump { !dropLoader.isBusy }
+dropLock.lock(); let draggedNow = dropped; dropLock.unlock()
+precondition(draggedNow.last == root.appendingPathComponent("Dragged.exe"), "real drop did not reach the add path")
+realDrag.pasteboard.releaseGlobally()
+dropController.quiesce(); dropController.close()
+print("PASS drag and drop: one EXE, ready and idle only, read-only refused, same add path")
 let unavailable = CyderUnavailableWindowController()
 var browsed = 0, diagnostics = 0, quits = 0
 unavailable.onLibrary = { browsed += 1 }; unavailable.onDiagnostics = { diagnostics += 1 }; unavailable.onQuit = { quits += 1 }
