@@ -657,10 +657,6 @@ final class CyderGameTileItem: NSCollectionViewItem {
     @discardableResult
     func revealGlow() -> Bool { CyderDesign.Motion.revealShadow(of: icon) }
 
-    /// The launch press: the icon dips to 0.96 and springs back.
-    @discardableResult
-    func bounceIcon() -> Bool { CyderDesign.Motion.bounce(icon) }
-
     override func prepareForReuse() {
         super.prepareForReuse()
         if isViewLoaded { tile.resetInteractionState() }
@@ -2431,6 +2427,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         selectionRow.translatesAutoresizingMaskIntoConstraints = false
 
         selectionIcon.imageScaling = .scaleProportionallyUpOrDown
+        selectionIcon.identifier = NSUserInterfaceItemIdentifier("library-selection-icon")
         selectionIcon.translatesAutoresizingMaskIntoConstraints = false
         selectionTitle.font = CyderDesign.Font.bodyEmphasis
         selectionTitle.lineBreakMode = .byTruncatingTail
@@ -2714,11 +2711,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         bounceLaunched(game)
     }
 
+    /// Only the bottom bar's icon bounces: the launch progress window covers
+    /// the tile within a frame of the press, so a tile bounce is never seen.
     private func bounceLaunched(_ game: CyderGameRecord) {
-        if let index = games.firstIndex(where: { $0.id == game.id }),
-           let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? CyderGameTileItem {
-            item.bounceIcon()
-        }
         if selectedGameID == game.id, !selectionIcon.isHidden {
             selectionIcon.wantsLayer = true
             CyderDesign.Motion.bounce(selectionIcon)

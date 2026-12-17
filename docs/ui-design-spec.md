@@ -12,7 +12,7 @@ literal font sizes, status colours or durations in those windows.
 | Radii | Groups 10, tiles 12, sidebar items and small fills 7. | `CyderDesign.Radius` |
 | Status text | Ready, warning, danger and info text use role colours that reach 4.5:1 on every light and dark background the windows use. Dots, fills and icons keep the system colours. 沒有回應 also shows ▲, so it is not colour alone. | `CyderDesign.Role` |
 | Primary action | Keeps `controlAccentColor`, so it follows the user's accent colour. | – |
-| Motion | Hover fill fades in 120 ms; the selected tile's glow grows over 180 ms when the selection changes (not on reloads); launching bounces the icon 0.96 → 1. Every animation sets the final value first and only animates the paint, and nothing animates under Reduce Motion. | `CyderDesign.Motion` |
+| Motion | Hover fill fades in 120 ms; the selected tile's glow grows over 180 ms when the selection changes (not on reloads); launching bounces the bottom bar's icon 0.96 → 1 (not the tile: the launch progress window covers it at once). Every animation sets the final value first and only animates the paint, and nothing animates under Reduce Motion. | `CyderDesign.Motion` |
 
 ## Tests
 
