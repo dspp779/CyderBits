@@ -71,7 +71,11 @@ var released = false; monitor.endExecution(execution) { released = true }
 check(pump { released }, "executor released")
 input.change { $0.now = 20; $0.result = .empty }
 let current = CyderLifecycle.Stamp(epoch: epoch, environment: environment.id, generation: snapshot.environments[environment.id]!.generation)
-monitor.reconcile(current); settle()
+// The monitor reads the clock when it applies a sample, after the probe
+// returns. Wait until the first empty sample is applied (alive -> unconfirmed)
+// so it records t=20; a fixed settle let a loaded machine record both at 20.6.
+monitor.reconcile(current)
+check(pump { snapshot.environments[environment.id]?.existence == .unconfirmed }, "first empty sample after release applied")
 input.change { $0.now = 20.6 }; monitor.reconcile(current)
 check(pump { drained }, "new launch keeps its exact drain observation across normal server creation")
 monitor.stop()
@@ -122,8 +126,9 @@ let identityMonitor = CyderEnvironmentMonitor(epoch: UUID(), directory: root.app
 let heldPrefixes = [root.appendingPathComponent("held-one"), root.appendingPathComponent("held-two")]
 for path in heldPrefixes { try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true) }
 var denied = 0, unexpectedlyAdmitted = 0
+// 35 callers resolve at once; count on the main actor so no increment is lost.
 func requestHeld(_ prefix: URL) {
-    Task { if await identityMonitor.beginExecution(prefix: prefix, engine: engine) == nil { denied += 1 } else { unexpectedlyAdmitted += 1 } }
+    Task { @MainActor in if await identityMonitor.beginExecution(prefix: prefix, engine: engine) == nil { denied += 1 } else { unexpectedlyAdmitted += 1 } }
 }
 requestHeld(heldPrefixes[0]); check(pump { identityHook.counts().1 == 1 }, "first identity lookup blocked")
 var independentFinished = false, independent: UUID?
