@@ -475,5 +475,30 @@ for (name, window) in [("preferences", preferences.window!), ("game options", op
     let bad = typeScaleViolations(window.contentView!.superview!)
     check(bad.isEmpty, "\(name) leaves the type scale: \(bad)")
 }
+// Winetricks picker: the list is as tall as its rows (no gap above a short
+// list) and starts at the top when it has to scroll.
+func checkWinetricksList(_ groups: [(String, [CyderWinetricksComponent])], name: String) {
+    let (scroll, checkboxes) = cyderWinetricksPickerList(groups)
+    let document = scroll.documentView!
+    let window = NSWindow(contentRect: scroll.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = scroll
+    scroll.layoutSubtreeIfNeeded()
+    let natural = document.frame.height
+    check(natural > 0, "\(name): list has no height")
+    check(abs(scroll.frame.height - min(natural, 310)) < 1,
+          "\(name): picker list is \(scroll.frame.height)pt for \(natural)pt of rows (gap above the list)")
+    let first = checkboxes.first!.0
+    check(!first.visibleRect.isEmpty, "\(name): first checkbox starts out of view")
+    let top = first.convert(first.bounds, to: scroll)
+    let fromTop = scroll.isFlipped ? top.minY : scroll.bounds.height - top.maxY
+    check(fromTop < 40, "\(name): first checkbox is \(fromTop)pt below the list top")
+    let last = checkboxes.last!.0
+    let lastInDocument = last.convert(last.bounds, to: document)
+    check(natural - lastInDocument.maxY >= 3, "\(name): no room below the last checkbox for its focus ring")
+}
+checkWinetricksList(cyderWinetricksComponentGroups, name: "shipped catalog")
+checkWinetricksList([("A", (0..<12).map { CyderWinetricksComponent(title: "Item \($0)", verb: "v\($0)") }),
+                     ("B", (0..<12).map { CyderWinetricksComponent(title: "Item B\($0)", verb: "b\($0)") })],
+                    name: "long catalog")
 try Data("completed\n".utf8).write(to: root.appendingPathComponent("ui-completed"))
 print("PASS formal settings AppKit: slow first load, bounded reopen, responsive event loop, global and per-game save actions, late close fence (no Wine)")
