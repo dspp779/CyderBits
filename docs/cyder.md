@@ -250,7 +250,7 @@ Cyder 的 `設定…`（`⌘,`）、Dock 右鍵或執行檔選擇器的「進階
 
 ### Winetricks（SharedPrefix）
 
-偏好設定 → 進階 → **Winetricks 元件…** 會顯示 Cyder 原生元件選擇器，將選取的元件安裝到目前 shared prefix，目標固定為：
+偏好設定 → 進階 → Winetricks 元件 → **選擇元件…** 會顯示 Cyder 原生元件選擇器，將選取的元件安裝到目前 shared prefix，目標固定為：
 
 ```text
 WINEPREFIX=~/Library/Application Support/Cyder/bottles/shared
@@ -269,7 +269,9 @@ Wine 的 macOS RetinaMode、DPI 與字體 registry 是整個 Wine session／bott
 
 個別遊戲可能需要不同的同步設定；例如皮卡丘打排球目前應關閉 MSync／ESync，並使用無空白的 Wine runtime。請參考 [依遊戲問題文件](games/pikachu-volleyball/README.md)。
 
-單獨開啟 `Cyder.app`（或從 Dock／Cmd-Tab 重開且無文件／URI）時會直接顯示偏好設定；遊戲庫改由選單或 Dock 選單開啟。沒有執行中的 Wine session 時，控制項一經變更就立即寫入 `settings.json`；未執行中的 prefix 會同步呼叫並等待原生 `sed` 修改 `user.reg`，不啟動 Wine 或 Rosetta。若有執行中的 Wine session，只有同步機制、Retina／DPI 與字體欄位會暫存為草稿；下方狀態列會醒目提示並顯示「套用設定」，其他欄位仍會立即保存。
+單獨開啟 `Cyder.app`（或從 Dock／Cmd-Tab 重開且無文件／URI）時會直接顯示偏好設定；遊戲庫改由選單或 Dock 選單開啟。沒有執行中的 Wine session 時，控制項一經變更就立即寫入 `settings.json`；未執行中的 prefix 會同步呼叫並等待原生 `sed` 修改 `user.reg`，不啟動 Wine 或 Rosetta。若有執行中的 Wine session，只有同步機制、Retina／DPI 與字體欄位會暫存為草稿；頁面標題右側的狀態會醒目提示並顯示「套用設定」，其他欄位仍會立即保存。
+
+偏好設定以左側側欄切換「一般、顯示、字體、圖形、進階、URI 協定、除錯」七頁，每頁的設定分成數個群組。「圖形」頁直接列出所有圖形轉譯選項與說明；目前無法使用的選項會停用，並在下方寫出原因。「全部恢復預設值」在「除錯」頁的工具群組，會先詢問再執行。
 
 執行中的 Wine session 會讓「套用設定」按鈕只處理已修改的同步、顯示與字體草稿；它不會自動關閉遊戲。按下後仍須等所有 Wine 程序結束，再重新啟動 prefix，這些 session-level 設定才會完整生效。強制關閉可能造成尚未儲存的遊戲進度遺失，因此請使用一般頁的「關閉所有 Wine 程序」前先確認遊戲狀態。
 
