@@ -79,6 +79,8 @@ Apple Silicon 需要 Rosetta 2 才能執行 x86_64 Wine engine。Cyder 依啟動
 | **拖放** | 將 `.exe` 拖到 Cyder.app 圖示上 |
 | **打開方式** | Finder 對 `.exe` 右鍵 → **打開方式** → Cyder；若要設為預設請按 **全部更改…** |
 
+把**一個** `.exe` 拖到**遊戲庫視窗**上，則只會把它加入遊戲庫，不會啟動；環境尚未準備好、遊戲庫正在讀取、開著「遊戲選項」或處於唯讀瀏覽時不接受拖放。
+
 首次執行某 `.exe` 時會自動 bootstrap 共用 prefix（見下節），之後再開其他 `.exe` 不會重複安裝。
 
 建議將整個遊戲資料夾放在 `~/Games`。macOS 11+ 的 Finder 與遊戲庫啟動會以每次啟動專屬的結果檔取得 Wine wait status；若 Wine 在顯示視窗前以 `53` 結束（與截短的 Windows `0xC0000135` 一致），且 EXE 位於 Documents、Desktop、Downloads、iCloud／CloudStorage 或 `/Volumes`，就會顯示專用提示，不需解析 `last-launch.log`。「打開 Games 資料夾」會在需要時建立 `~/Games` 並以 Finder 開啟；Cyder 不會自動搬移大型遊戲或改寫 launcher 路徑。Info.plist 的用途說明不會在 App 啟動時主動要求所有資料夾權限；只有使用者實際啟動位於該位置的遊戲、系統需要授權時，macOS 才會按需顯示提示。
@@ -244,11 +246,11 @@ Cyder 的 `設定…`（`⌘,`）、Dock 右鍵或執行檔選擇器的「進階
 
 新建立的 prefix 會先以 Retina Mode 關閉／96 DPI 作為 bootstrap baseline，之後每次啟動仍會先套用 `settings.json` 的全域顯示設定；因此即使遊戲沒有個別 profile，偏好設定開啟高解析度也會在第一次啟動時生效。偏好設定與遊戲庫開啟時可用 `⌘W` 關閉目前視窗、`⌘Q` 結束 Cyder（若仍有 Wine session，結束流程與選單「結束 Cyder」相同）。
 
-遊戲庫以 EXE 的 canonical path 計算穩定 ID，個別選項存放於 `perProfile`；這不代表一定建立獨立 bottle。遊戲設定頁直接開放同步機制（關閉／MSync／ESync）、Retina、DPI、字體、能源模式、環境變數與命令列參數。環境變數寫 `KEY=value`，可以空白或換行分隔多組（換行視同空白），值含空白請用引號。命令列參數直接接在 EXE 後，以空白分隔，亦可換行書寫（換行視同空白）；含空白的單一參數可用引號保留。提供「測試」以套用目前草稿後開啟遊戲，或按「套用」保存供之後從遊戲庫、Finder／直接 EXE 開啟時使用。每個 EXE 的能源模式使用 `powerMode=standard|energySaving`；啟動契約環境變數為 `CYDER_POWER_MODE=normal|background`。
+遊戲庫以 EXE 的 canonical path 計算穩定 ID，個別選項存放於 `perProfile`；這不代表一定建立獨立 bottle。遊戲設定頁直接開放同步機制（關閉／MSync／ESync）、Retina、DPI、字體、能源模式、環境變數與命令列參數。環境變數寫 `KEY=value`，可以空白或換行分隔多組（換行視同空白），值含空白請用引號。命令列參數直接接在 EXE 後，以空白分隔，亦可換行書寫（換行視同空白）；含空白的單一參數可用引號保留。提供「以目前選項測試」以套用目前草稿後開啟遊戲，或按「套用」保存供之後從遊戲庫、Finder／直接 EXE 開啟時使用。選項視窗上方顯示遊戲圖示與設定所在的 Windows 環境（獨立設定時可「移除獨立設定…」），右側切換「一般、顯示」分頁；開啟「自訂字體」後才會出現「字體」分頁。每個 EXE 的能源模式使用 `powerMode=standard|energySaving`；啟動契約環境變數為 `CYDER_POWER_MODE=normal|background`。
 
 ### Winetricks（SharedPrefix）
 
-偏好設定 → 進階 → **Winetricks 元件…** 會顯示 Cyder 原生元件選擇器，將選取的元件安裝到目前 shared prefix，目標固定為：
+偏好設定 → 進階 → Winetricks 元件 → **選擇元件…** 會顯示 Cyder 原生元件選擇器，將選取的元件安裝到目前 shared prefix，目標固定為：
 
 ```text
 WINEPREFIX=~/Library/Application Support/Cyder/bottles/shared
@@ -267,7 +269,9 @@ Wine 的 macOS RetinaMode、DPI 與字體 registry 是整個 Wine session／bott
 
 個別遊戲可能需要不同的同步設定；例如皮卡丘打排球目前應關閉 MSync／ESync，並使用無空白的 Wine runtime。請參考 [依遊戲問題文件](games/pikachu-volleyball/README.md)。
 
-單獨開啟 `Cyder.app`（或從 Dock／Cmd-Tab 重開且無文件／URI）時會直接顯示偏好設定；遊戲庫改由選單或 Dock 選單開啟。沒有執行中的 Wine session 時，控制項一經變更就立即寫入 `settings.json`；未執行中的 prefix 會同步呼叫並等待原生 `sed` 修改 `user.reg`，不啟動 Wine 或 Rosetta。若有執行中的 Wine session，只有同步機制、Retina／DPI 與字體欄位會暫存為草稿；下方狀態列會醒目提示並顯示「套用設定」，其他欄位仍會立即保存。
+單獨開啟 `Cyder.app`（或從 Dock／Cmd-Tab 重開且無文件／URI）時會直接顯示偏好設定；遊戲庫改由選單或 Dock 選單開啟。沒有執行中的 Wine session 時，控制項一經變更就立即寫入 `settings.json`；未執行中的 prefix 會同步呼叫並等待原生 `sed` 修改 `user.reg`，不啟動 Wine 或 Rosetta。若有執行中的 Wine session，只有同步機制、Retina／DPI 與字體欄位會暫存為草稿；頁面標題右側的狀態會醒目提示並顯示「套用設定」，其他欄位仍會立即保存。
+
+偏好設定以左側側欄切換「一般、顯示、字體、圖形、進階、URI 協定、除錯」七頁，每頁的設定分成數個群組。「圖形」頁直接列出所有圖形轉譯選項與說明；目前無法使用的選項會停用，並在下方寫出原因。「全部恢復預設值」在「除錯」頁的工具群組，會先詢問再執行。
 
 執行中的 Wine session 會讓「套用設定」按鈕只處理已修改的同步、顯示與字體草稿；它不會自動關閉遊戲。按下後仍須等所有 Wine 程序結束，再重新啟動 prefix，這些 session-level 設定才會完整生效。強制關閉可能造成尚未儲存的遊戲進度遺失，因此請使用一般頁的「關閉所有 Wine 程序」前先確認遊戲狀態。
 

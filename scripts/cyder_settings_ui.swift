@@ -1,12 +1,12 @@
 import Cocoa
 import Foundation
 
-private struct CyderWinetricksComponent {
+struct CyderWinetricksComponent {
     let title: String
     let verb: String
 }
 
-private let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent])] = [
+let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent])] = [
     ("Legacy multimedia", [
         CyderWinetricksComponent(title: "Windows Media Player 9", verb: "wmp9"),
         CyderWinetricksComponent(title: "Quartz DirectShow", verb: "quartz"),
@@ -14,6 +14,56 @@ private let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent]
         CyderWinetricksComponent(title: "Visual Basic 6 Runtime", verb: "vb6run"),
     ]),
 ]
+
+/// The Winetricks picker's checkbox list: as tall as its rows up to
+/// `maxHeight`, then scrolling, with the first group at the top. A fixed-height
+/// scroll view leaves a gap above a short list, because an unflipped document
+/// view sits at the bottom of the clip view.
+func cyderWinetricksPickerList(
+    _ groups: [(String, [CyderWinetricksComponent])],
+    width: CGFloat = 430, maxHeight: CGFloat = 310
+) -> (view: NSScrollView, checkboxes: [(NSButton, String)]) {
+    let stack = NSStackView()
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 8
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    var checkboxes: [(NSButton, String)] = []
+    for (index, (groupTitle, components)) in groups.enumerated() {
+        if index > 0 {
+            let spacer = NSView()
+            spacer.translatesAutoresizingMaskIntoConstraints = false
+            spacer.heightAnchor.constraint(equalToConstant: 4).isActive = true
+            stack.addArrangedSubview(spacer)
+        }
+        let group = NSTextField(labelWithString: groupTitle)
+        group.font = CyderDesign.Font.captionEmphasis
+        group.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(group)
+        for component in components {
+            let checkbox = NSButton(checkboxWithTitle: component.title, target: nil, action: nil)
+            checkbox.font = CyderDesign.Font.body
+            stack.addArrangedSubview(checkbox)
+            checkboxes.append((checkbox, component.verb))
+        }
+    }
+    let listWidth = width - 30
+    stack.widthAnchor.constraint(equalToConstant: listWidth).isActive = true
+    // Room below the last checkbox for its focus ring.
+    let height = ceil(stack.fittingSize.height) + 4
+
+    let document = CyderSettingsFlippedView(frame: NSRect(x: 0, y: 0, width: listWidth, height: height))
+    document.addSubview(stack)
+    stack.topAnchor.constraint(equalTo: document.topAnchor).isActive = true
+    stack.leadingAnchor.constraint(equalTo: document.leadingAnchor).isActive = true
+
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: min(height, maxHeight)))
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    scroll.documentView = document
+    return (scroll, checkboxes)
+}
 
 /// Loaded with settings on the same bounded background owner, never by menu
 /// validation or AppKit control construction.
@@ -46,6 +96,237 @@ private final class CyderSettingsBackgroundView: NSView {
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
 }
 
+private extension NSAppearance {
+    var cyderIsDark: Bool { bestMatch(from: [.darkAqua, .aqua]) == .darkAqua }
+}
+
+/// Sizes and colours shared by the preferences pages (System Settings style:
+/// sidebar, page header, titled groups of 44pt rows).
+enum CyderSettingsLayout {
+    static let windowSize = NSSize(width: 760, height: 560)
+    static let sidebarWidth: CGFloat = 200
+    static let headerHeight: CGFloat = 52
+    static let pageInset = CyderDesign.Space.l
+    static let rowInset = CyderDesign.Space.m
+    static let rowMinHeight = CyderDesign.Space.rowHeight
+    /// Width of a group on a page: the content column minus the page insets.
+    static var groupWidth: CGFloat { windowSize.width - sidebarWidth - 1 - pageInset * 2 }
+    static let pageFill = NSColor(name: nil) { appearance in
+        appearance.cyderIsDark ? NSColor.windowBackgroundColor : NSColor(srgbRed: 0.969, green: 0.969, blue: 0.973, alpha: 1)
+    }
+    static let groupFill = NSColor(name: nil) { appearance in
+        appearance.cyderIsDark ? NSColor(white: 1, alpha: 0.05) : .white
+    }
+    static let groupStroke = NSColor(name: nil) { appearance in
+        appearance.cyderIsDark ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.07)
+    }
+    static let rowSeparator = NSColor(name: nil) { appearance in
+        appearance.cyderIsDark ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.06)
+    }
+}
+
+struct CyderSettingsPage { let view: NSView }
+
+extension NSStackView {
+    /// Make every arranged view as wide as this vertical stack (minus its
+    /// edge insets). `alignment = .width` alone does not do it.
+    func fillWidth() {
+        for view in arrangedSubviews {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: edgeInsets.left).isActive = true
+            view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -edgeInsets.right).isActive = true
+        }
+    }
+}
+
+final class CyderSettingsFlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+final class CyderSettingsFillView: NSView {
+    var fill: NSColor = CyderSettingsLayout.pageFill { didSet { needsDisplay = true } }
+    var bottomLine = false
+    var topLine = false
+    override func draw(_ dirtyRect: NSRect) {
+        // Fill bounds, not dirtyRect: since macOS 14 views do not clip to
+        // their bounds, and dirtyRect can cover the sidebar next to this view.
+        fill.setFill(); bounds.intersection(dirtyRect).fill()
+        CyderSettingsLayout.rowSeparator.setFill()
+        if bottomLine {
+            NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill()
+        }
+        if topLine {
+            NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - 1, width: bounds.width, height: 1).fill()
+        }
+    }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+}
+
+/// One row of a group: text on the leading side, a control on the trailing
+/// side. A control's `superview` is the row, so hiding that superview hides
+/// the whole row (refreshGraphicsControls relies on this).
+final class CyderSettingsRowView: NSStackView {
+    convenience init(rowViews views: [NSView], alignment: NSLayoutConstraint.Attribute = .centerY, verticalInset: CGFloat = 9) {
+        self.init(frame: .zero)
+        orientation = .horizontal
+        self.alignment = alignment
+        distribution = .fill
+        spacing = 12
+        edgeInsets = NSEdgeInsets(top: verticalInset, left: CyderSettingsLayout.rowInset, bottom: verticalInset, right: CyderSettingsLayout.rowInset)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(greaterThanOrEqualToConstant: CyderSettingsLayout.rowMinHeight).isActive = true
+        setRowViews(views)
+    }
+
+    /// Set the row's views. A stack view treats its top and bottom insets as
+    /// optional when it centres its views, so tall text would spill out of
+    /// the row; these required constraints keep the padding.
+    func setRowViews(_ views: [NSView]) {
+        setViews(views, in: .leading)
+        for view in views {
+            view.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: edgeInsets.top).isActive = true
+            view.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -edgeInsets.bottom).isActive = true
+        }
+    }
+
+    /// Line width left for the text column of a row in a group, given the
+    /// widths of the other views in the row. The window has a fixed width,
+    /// so this is known when the row is built.
+    static func textWidth(besides others: [CGFloat], spacing: CGFloat = 12,
+                          groupWidth: CGFloat = CyderSettingsLayout.groupWidth) -> CGFloat {
+        groupWidth - CyderSettingsLayout.rowInset * 2
+            - others.reduce(0, +) - spacing * CGFloat(others.count)
+    }
+}
+
+/// A rounded group of rows. It draws its own fill, outline and the
+/// separators between rows that are currently visible.
+final class CyderSettingsGroupView: NSStackView {
+    convenience init(rows: [NSView]) {
+        self.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 0
+        translatesAutoresizingMaskIntoConstraints = false
+        setViews(rows, in: .top)
+        fillWidth()
+    }
+
+    override func layout() {
+        super.layout()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: CyderDesign.Radius.group, yRadius: CyderDesign.Radius.group)
+        CyderSettingsLayout.groupFill.setFill(); shape.fill()
+        CyderSettingsLayout.groupStroke.setStroke(); shape.lineWidth = 1; shape.stroke()
+        let visible = arrangedSubviews.filter { !$0.isHidden }
+        CyderSettingsLayout.rowSeparator.setFill()
+        for row in visible.dropFirst() {
+            let y = isFlipped ? row.frame.minY : row.frame.maxY
+            NSRect(x: CyderSettingsLayout.rowInset, y: y - 0.5, width: bounds.width - CyderSettingsLayout.rowInset * 2, height: 1).fill()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+}
+
+/// A coloured 20pt square with a white SF Symbol, as in System Settings.
+private final class CyderSettingsChipView: NSView {
+    private let color: NSColor
+    init(symbol: String, color: NSColor, size: CGFloat = 20) {
+        self.color = color
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: size).isActive = true
+        heightAnchor.constraint(equalToConstant: size).isActive = true
+        let image = NSImageView()
+        image.translatesAutoresizingMaskIntoConstraints = false
+        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: size * 0.55, weight: .semibold))
+        image.contentTintColor = .white
+        addSubview(image)
+        NSLayoutConstraint.activate([
+            image.centerXAnchor.constraint(equalTo: centerXAnchor),
+            image.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.width / 4, yRadius: bounds.width / 4).fill()
+    }
+}
+
+/// A sidebar entry. Deliberately not an NSControl: the environment lock
+/// disables every control in the window, and navigation must stay usable.
+final class CyderSettingsNavItemView: NSView {
+    let title: String
+    var onSelect: (() -> Void)?
+    var isSelected = false {
+        didSet {
+            needsDisplay = true
+            label.font = isSelected ? CyderDesign.Font.bodyEmphasis : CyderDesign.Font.body
+            setAccessibilitySelected(isSelected)
+        }
+    }
+    private let label: NSTextField
+
+    init(title: String, symbol: String, color: NSColor) {
+        self.title = title
+        label = NSTextField(labelWithString: title)
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        label.font = CyderDesign.Font.body
+        label.lineBreakMode = .byTruncatingTail
+        let chip = CyderSettingsChipView(symbol: symbol, color: color)
+        let stack = NSStackView(views: [chip, label])
+        stack.orientation = .horizontal
+        stack.spacing = 8
+        stack.alignment = .centerY
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 30),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(title)
+    }
+    required init?(coder: NSCoder) { nil }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isSelected else { return }
+        NSColor.labelColor.withAlphaComponent(effectiveAppearance.cyderIsDark ? 0.12 : 0.08).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: CyderDesign.Radius.control, yRadius: CyderDesign.Radius.control).fill()
+    }
+    override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
+    override func mouseDown(with event: NSEvent) {
+        // Keep keyboard focus on the sidebar so ↑/↓ continue from here.
+        if let sidebar = superview { window?.makeFirstResponder(sidebar) }
+        onSelect?()
+    }
+    override func accessibilityPerformPress() -> Bool { onSelect?(); return true }
+}
+
+/// The sidebar list. It takes keyboard focus so ↑/↓ move between pages.
+private final class CyderSettingsSidebarView: NSStackView {
+    var onMove: ((Int) -> Void)?
+    override var acceptsFirstResponder: Bool { true }
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 125: onMove?(1)
+        case 126: onMove?(-1)
+        default: super.keyDown(with: event)
+        }
+    }
+}
+
 final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
     var onImmediateSave: ((_ registrySetting: String) async -> Bool)?
     /// Live Wine `reg add` with draft env; return true only after registry apply succeeds.
@@ -55,7 +336,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     var onPrepareEnvironment: (() -> Void)?
     private var environmentState = CyderEnvironmentReadinessObserver.State.current(.ready)
     private var baseSettingsControlsEnabled = false
-    private let environmentUpdateRow = NSStackView()
+    private let environmentUpdateRow = CyderSettingsRowView(rowViews: [])
     private let environmentUpdateLabel = NSTextField(wrappingLabelWithString: "")
     private let environmentUpdateButton = NSButton()
     private let environmentProgress = NSProgressIndicator()
@@ -102,7 +383,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         environmentUpdateRow.isHidden = !visible
         environmentUpdateLabel.stringValue = message
         environmentUpdateLabel.toolTip = message
-        environmentUpdateLabel.textColor = environmentState == .current(.needsUpdate) ? .systemYellow : .secondaryLabelColor
+        environmentUpdateLabel.textColor = environmentState == .current(.needsUpdate) ? CyderDesign.Role.warning : .secondaryLabelColor
         environmentUpdateButton.title = title
         environmentUpdateButton.isHidden = environmentBusy
         environmentUpdateButton.isEnabled = settingsReady && !environmentBusy && environmentState.initialization.canInitialize && maintenanceToken == nil
@@ -123,7 +404,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         func visit(_ view: NSView) {
             if let control = view as? NSControl { control.isEnabled = false }
             view.subviews.forEach(visit)
-            if let tabs = view as? NSTabView { tabs.tabViewItems.compactMap { $0.view }.forEach(visit) }
         }
         visit(content)
     }
@@ -170,7 +450,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private let dxvkFrameRate = NSPopUpButton()
     private let graphicsHud = NSPopUpButton()
     private let dxvkHudFrametimes = NSSwitch()
-    private let graphicsHelp = NSTextField(wrappingLabelWithString: "")
     private let d3dmetalStatus = NSTextField(labelWithString: "")
     private let gptkNote = NSTextField(wrappingLabelWithString: "")
     private let installGptkButton = NSButton()
@@ -202,8 +481,18 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private let status = NSTextField(wrappingLabelWithString: "正在讀取設定…")
     private let retrySettingsButton = NSButton(title: "重試", target: nil, action: nil)
     private var isDirty = false
-    private var settingsTabView: NSTabView?
-    private var uriHandlerTabItem: NSTabViewItem?
+    /// Every page stays in the view tree (unselected pages are hidden), so
+    /// the environment lock and save paths reach controls on all pages.
+    private var pages: [(title: String, view: NSView)] = []
+    private var navItems: [CyderSettingsNavItemView] = []
+    private let sidebar = CyderSettingsSidebarView()
+    private let pageTitle = NSTextField(labelWithString: "")
+    private let statusDot = NSView()
+    private(set) var selectedPageTitle = ""
+    private var graphicsBackendRadios: [(index: Int, radio: NSButton, reason: NSTextField)] = []
+    private var gptkSection: NSView?
+    /// Keeps a section's footer out of the layout while all of its notes are hidden.
+    private var footerObservations: [NSKeyValueObservation] = []
     private var uriHandlerScanGeneration = 0
     private struct CyderURIHandlerRow {
         let record: CyderURIHandlerRecord
@@ -224,14 +513,16 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     convenience init(settingsAccess: CyderSettingsAccess) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 380),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(origin: .zero, size: CyderSettingsLayout.windowSize),
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         self.init(window: window)
         self.settingsAccess = settingsAccess
         window.title = "Cyder 偏好設定"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.center()
@@ -258,92 +549,194 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
-        let tabs = NSTabView()
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        settingsTabView = tabs
-        tabs.addTabViewItem(makeGeneralTab())
-        tabs.addTabViewItem(makeDisplayTab())
-        tabs.addTabViewItem(makeFontsTab())
-        tabs.addTabViewItem(makeGraphicsTab())
-        tabs.addTabViewItem(makeAdvancedTab())
-        if #available(macOS 11.0, *) {
-            tabs.addTabViewItem(makeURIHandlerTab())
-        }
-        tabs.addTabViewItem(makeDiagnosticsTab())
+        let layout = CyderSettingsLayout.self
 
-        status.font = .systemFont(ofSize: 11)
+        // Sidebar: runs under the transparent title bar, like System Settings.
+        let sidebarBackground = NSVisualEffectView()
+        sidebarBackground.material = .sidebar
+        sidebarBackground.blendingMode = .behindWindow
+        sidebarBackground.state = .followsWindowActiveState
+        sidebarBackground.translatesAutoresizingMaskIntoConstraints = false
+        let sidebarEdge = CyderSettingsFillView()
+        sidebarEdge.fill = .separatorColor
+        sidebarEdge.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.orientation = .vertical
+        sidebar.alignment = .width
+        sidebar.spacing = 2
+        sidebar.translatesAutoresizingMaskIntoConstraints = false
+        sidebar.setAccessibilityElement(true)
+        sidebar.setAccessibilityRole(.list)
+        sidebar.setAccessibilityLabel("偏好設定分類")
+        sidebar.onMove = { [weak self] step in self?.moveSelection(by: step) }
+        sidebarBackground.addSubview(sidebar)
+
+        // Content column: page header, then the selected page.
+        let column = CyderSettingsFillView()
+        column.translatesAutoresizingMaskIntoConstraints = false
+        let header = CyderSettingsFillView()
+        header.fill = NSColor.windowBackgroundColor
+        header.bottomLine = true
+        header.translatesAutoresizingMaskIntoConstraints = false
+        pageTitle.font = CyderDesign.Font.title
+        pageTitle.translatesAutoresizingMaskIntoConstraints = false
+        pageTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pageTitle.setAccessibilityRole(.staticText)
+
+        status.font = CyderDesign.Font.caption
         status.textColor = .secondaryLabelColor
+        status.alignment = .right
+        // Two wrapped lines: the deferred-apply notice is an instruction and
+        // must not collapse to one truncated line. Full text in the tooltip.
+        status.maximumNumberOfLines = 2
+        status.lineBreakMode = .byWordWrapping
+        status.cell?.truncatesLastVisibleLine = true
+        status.preferredMaxLayoutWidth = 300
+        status.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.translatesAutoresizingMaskIntoConstraints = false
-        status.maximumNumberOfLines = 3
-        status.preferredMaxLayoutWidth = 320
+        statusDot.wantsLayer = true
+        statusDot.layer?.cornerRadius = 3
+        statusDot.layer?.backgroundColor = NSColor.systemGreen.cgColor
+        statusDot.translatesAutoresizingMaskIntoConstraints = false
+        statusDot.setAccessibilityElement(false)
 
         applyButton.title = "套用設定"
         applyButton.bezelStyle = .rounded
+        applyButton.controlSize = .small
         applyButton.target = self
         applyButton.action = #selector(applyRunningSettings)
         applyButton.translatesAutoresizingMaskIntoConstraints = false
         applyButton.isHidden = true
-
-        let reset = NSButton(title: "全部恢復預設值…", target: self, action: #selector(resetAll))
-        reset.bezelStyle = .rounded
-        reset.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(tabs)
-        content.addSubview(status)
-        content.addSubview(applyButton)
-        content.addSubview(reset)
         retrySettingsButton.target = self
         retrySettingsButton.action = #selector(retrySettings)
         retrySettingsButton.bezelStyle = .rounded
+        retrySettingsButton.controlSize = .small
         retrySettingsButton.isHidden = true
         retrySettingsButton.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(retrySettingsButton)
-        status.maximumNumberOfLines = 2
-        retina.identifier = NSUserInterfaceItemIdentifier("settings-retina")
+        let statusRow = NSStackView(views: [statusDot, status, retrySettingsButton, applyButton])
+        statusRow.orientation = .horizontal
+        statusRow.alignment = .centerY
+        statusRow.spacing = 6
+        statusRow.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(pageTitle)
+        header.addSubview(statusRow)
+
+        let pageHost = NSView()
+        pageHost.translatesAutoresizingMaskIntoConstraints = false
+        column.addSubview(header)
+        column.addSubview(pageHost)
+        content.addSubview(sidebarBackground)
+        content.addSubview(sidebarEdge)
+        content.addSubview(column)
+
+        let made: [(String, String, NSColor, () -> CyderSettingsPage)] = [
+            ("一般", "gearshape.fill", .systemGray, makeGeneralTab),
+            ("顯示", "display", .systemBlue, makeDisplayTab),
+            ("字體", "f.cursive", .systemIndigo, makeFontsTab),
+            ("圖形", "cpu", .systemOrange, makeGraphicsTab),
+            ("進階", "wrench.and.screwdriver.fill", .systemBrown, makeAdvancedTab),
+            ("URI 協定", "link", .systemTeal, makeURIHandlerTab),
+            ("除錯", "ladybug.fill", .systemGreen, makeDiagnosticsTab),
+        ]
+        for (title, symbol, color, make) in made {
+            let page = make()
+            page.view.translatesAutoresizingMaskIntoConstraints = false
+            page.view.identifier = NSUserInterfaceItemIdentifier("settings-page-" + title)
+            page.view.isHidden = true
+            pageHost.addSubview(page.view)
+            NSLayoutConstraint.activate([
+                page.view.topAnchor.constraint(equalTo: pageHost.topAnchor),
+                page.view.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
+                page.view.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor),
+                page.view.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor),
+            ])
+            pages.append((title, page.view))
+            let item = CyderSettingsNavItemView(title: title, symbol: symbol, color: color)
+            item.onSelect = { [weak self] in self?.selectPage(title) }
+            navItems.append(item)
+            sidebar.addArrangedSubview(item)
+        }
+        sidebar.fillWidth()
+
         NSLayoutConstraint.activate([
-            tabs.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
-            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
-            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            tabs.bottomAnchor.constraint(equalTo: status.topAnchor, constant: -14),
-            status.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            status.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -18),
-            status.trailingAnchor.constraint(lessThanOrEqualTo: retrySettingsButton.leadingAnchor, constant: -8),
-            retrySettingsButton.trailingAnchor.constraint(equalTo: applyButton.leadingAnchor, constant: -8),
-            retrySettingsButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            applyButton.trailingAnchor.constraint(equalTo: reset.leadingAnchor, constant: -10),
-            applyButton.centerYAnchor.constraint(equalTo: status.centerYAnchor),
-            reset.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
-            reset.centerYAnchor.constraint(equalTo: status.centerYAnchor),
+            sidebarBackground.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebarBackground.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            sidebarBackground.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            sidebarBackground.widthAnchor.constraint(equalToConstant: layout.sidebarWidth),
+            sidebar.topAnchor.constraint(equalTo: sidebarBackground.topAnchor, constant: layout.headerHeight),
+            sidebar.leadingAnchor.constraint(equalTo: sidebarBackground.leadingAnchor, constant: 10),
+            sidebar.trailingAnchor.constraint(equalTo: sidebarBackground.trailingAnchor, constant: -10),
+            sidebarEdge.topAnchor.constraint(equalTo: content.topAnchor),
+            sidebarEdge.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            sidebarEdge.leadingAnchor.constraint(equalTo: sidebarBackground.trailingAnchor),
+            sidebarEdge.widthAnchor.constraint(equalToConstant: 1),
+            column.topAnchor.constraint(equalTo: content.topAnchor),
+            column.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            column.leadingAnchor.constraint(equalTo: sidebarEdge.trailingAnchor),
+            column.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            header.topAnchor.constraint(equalTo: column.topAnchor),
+            header.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: layout.headerHeight),
+            pageTitle.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: layout.pageInset),
+            pageTitle.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            statusRow.leadingAnchor.constraint(greaterThanOrEqualTo: pageTitle.trailingAnchor, constant: 16),
+            statusRow.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -layout.pageInset),
+            statusRow.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            statusDot.widthAnchor.constraint(equalToConstant: 6),
+            statusDot.heightAnchor.constraint(equalToConstant: 6),
+            pageHost.topAnchor.constraint(equalTo: header.bottomAnchor),
+            pageHost.leadingAnchor.constraint(equalTo: column.leadingAnchor),
+            pageHost.trailingAnchor.constraint(equalTo: column.trailingAnchor),
+            pageHost.bottomAnchor.constraint(equalTo: column.bottomAnchor),
         ])
+        retina.identifier = NSUserInterfaceItemIdentifier("settings-retina")
+        window?.initialFirstResponder = sidebar
+        selectPage("一般")
     }
 
-    private func makeGeneralTab() -> NSTabViewItem {
+    /// Shows one page. Other pages stay in the view tree, hidden.
+    func selectPage(_ title: String) {
+        guard let index = pages.firstIndex(where: { $0.title == title }) else { return }
+        selectedPageTitle = title
+        for (offset, page) in pages.enumerated() { page.view.isHidden = offset != index }
+        for (offset, item) in navItems.enumerated() { item.isSelected = offset == index }
+        pageTitle.stringValue = title
+        (pages[index].view as? NSScrollView)?.contentView.scroll(to: .zero)
+    }
+
+    private func moveSelection(by step: Int) {
+        guard let index = pages.firstIndex(where: { $0.title == selectedPageTitle }) else { return }
+        let next = max(0, min(pages.count - 1, index + step))
+        selectPage(pages[next].title)
+    }
+
+    private func makeGeneralTab() -> CyderSettingsPage {
         syncMode.addItems(withTitles: CyderSyncMode.allCases.map { $0.title })
         syncMode.target = self
         syncMode.action = #selector(syncModeChanged)
         configureNote(syncModeDescription)
         updateSyncModeDescription()
-        engineVersion.font = .systemFont(ofSize: 11)
+        engineVersion.font = CyderDesign.Font.body
         engineVersion.textColor = .secondaryLabelColor
-        engineVersion.alignment = .left
+        engineVersion.alignment = .right
         engineVersion.isSelectable = true
         refreshEngineVersionLabel()
-        environmentUpdateLabel.font = .systemFont(ofSize: 11)
+        environmentUpdateLabel.font = CyderDesign.Font.caption
         environmentUpdateLabel.maximumNumberOfLines = 2
-        environmentUpdateLabel.lineBreakMode = .byTruncatingTail
+        environmentUpdateLabel.lineBreakMode = .byWordWrapping
+        environmentUpdateLabel.cell?.truncatesLastVisibleLine = true
         environmentUpdateLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        environmentUpdateLabel.setContentHuggingPriority(.init(1), for: .horizontal)
         environmentUpdateButton.target = self; environmentUpdateButton.action = #selector(prepareEnvironment)
         environmentUpdateButton.bezelStyle = .rounded
         environmentProgress.style = .spinning; environmentProgress.controlSize = .small
         environmentProgress.setAccessibilityLabel("正在準備 Windows 環境")
         environmentProgress.widthAnchor.constraint(equalToConstant: 16).isActive = true
         environmentProgress.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        environmentUpdateRow.setViews([environmentProgress, environmentUpdateLabel, environmentUpdateButton], in: .leading)
-        environmentUpdateRow.orientation = .horizontal; environmentUpdateRow.spacing = 8
-        environmentUpdateRow.widthAnchor.constraint(equalToConstant: 470).isActive = true
+        environmentUpdateRow.setRowViews([environmentProgress, environmentUpdateLabel, environmentUpdateButton])
+        environmentUpdateRow.spacing = 8
+        environmentUpdateLabel.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 160
         refreshEnvironmentUpdateUI()
-        let engineFooterGap = NSView()
-        engineFooterGap.translatesAutoresizingMaskIntoConstraints = false
-        engineFooterGap.heightAnchor.constraint(equalToConstant: 16).isActive = true
         wineLocale.removeAllItems()
         wineLocale.addItems(withTitles: CyderWineLocale.menuCases.map { $0.title })
         wineLocale.target = self
@@ -353,29 +746,19 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         scrolling.identifier = NSUserInterfaceItemIdentifier("settings-scrolling")
         scrolling.target = self
         scrolling.action = #selector(scrollingChanged)
-        return tab("一般", rows: [
-            row("同步機制", syncMode),
-            syncModeDescription,
-            row("Windows 語系", wineLocale),
-            wineLocaleDescription,
-            row("精準捲動", scrolling),
-            note("啟用 macOS 平滑高解析度滾動，可能會造成滾動速度過快。"),
-            engineFooterGap,
-            engineVersionFooter(),
-            environmentUpdateRow,
+        return page([
+            section("Windows 環境", [
+                row("同步機制", syncMode, detail: syncModeDescription),
+                row("Windows 語系", wineLocale, detail: wineLocaleDescription),
+            ]),
+            section("輸入", [
+                row("精準捲動", scrolling, detail: note("啟用 macOS 平滑高解析度滾動，可能會造成滾動速度過快。")),
+            ]),
+            section("引擎", [
+                row("引擎版本", engineVersion),
+                environmentUpdateRow,
+            ]),
         ])
-    }
-
-    private func engineVersionFooter() -> NSView {
-        let title = NSTextField(labelWithString: "引擎版本")
-        title.font = .systemFont(ofSize: 13)
-        title.textColor = .labelColor
-        let stack = NSStackView(views: [title, engineVersion])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.spacing = 8
-        stack.widthAnchor.constraint(equalToConstant: 470).isActive = true
-        return stack
     }
 
     @objc private func openWinetricks() {
@@ -385,34 +768,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         alert.informativeText = "元件會安裝到 Cyder 的 shared prefix。VC++ Redistributable 與 .NET Desktop Runtime 請下載官方 Windows installer，再直接用 Cyder 開啟；此處保留需要 Wine 專用處理的元件。安裝前請先關閉所有遊戲。"
         alert.alertStyle = .informational
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        var checkboxes: [(NSButton, String)] = []
-        for (groupTitle, components) in cyderWinetricksComponentGroups {
-            let group = NSTextField(labelWithString: groupTitle)
-            group.font = .boldSystemFont(ofSize: 12)
-            stack.addArrangedSubview(group)
-            for component in components {
-                let checkbox = NSButton(checkboxWithTitle: component.title, target: nil, action: nil)
-                checkbox.font = .systemFont(ofSize: 12)
-                stack.addArrangedSubview(checkbox)
-                checkboxes.append((checkbox, component.verb))
-            }
-            let spacer = NSView()
-            spacer.translatesAutoresizingMaskIntoConstraints = false
-            spacer.heightAnchor.constraint(equalToConstant: 4).isActive = true
-            stack.addArrangedSubview(spacer)
-        }
-
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 430, height: 310))
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.documentView = stack
-        stack.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        let (scroll, checkboxes) = cyderWinetricksPickerList(cyderWinetricksComponentGroups)
         alert.accessoryView = scroll
         alert.addButton(withTitle: "安裝")
         alert.addButton(withTitle: "取消")
@@ -432,20 +788,23 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         onOpenWinetricks?(verbs)
     }
 
-    private func makeDisplayTab() -> NSTabViewItem {
+    private func makeDisplayTab() -> CyderSettingsPage {
         retina.target = self
         retina.action = #selector(retinaChanged)
         dpi.addItems(withTitles: ["100%（96 DPI）", "125%（120 DPI）", "150%（144 DPI）", "175%（168 DPI）", "200%（192 DPI）", "250%（240 DPI）"])
         dpi.target = self
         dpi.action = #selector(dpiChanged)
-        return tab("顯示", rows: [
-            row("高解析度（Retina Mode）", retina),
-            row("縮放比例 / DPI", dpi),
-            note("建議使用高解析度模式與 200%。\n125%、150%、175%、250% 等非整數倍率，可能讓部分老遊戲的像素邊緣出現鋸齒或模糊。"),
+        return page([
+            section("解析度", [
+                row("高解析度（Retina Mode）", retina),
+                row("縮放比例 / DPI", dpi),
+            ], footer: [
+                note("建議使用高解析度模式與 200%。\n125%、150%、175%、250% 等非整數倍率，可能讓部分老遊戲的像素邊緣出現鋸齒或模糊。"),
+            ]),
         ])
     }
 
-    private func makeFontsTab() -> NSTabViewItem {
+    private func makeFontsTab() -> CyderSettingsPage {
         for popup in [fontMingLiu, fontSongti] {
             popup.addItems(withTitles: cyderFontTargetTitles)
         }
@@ -456,15 +815,20 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         smoothing.addItems(withTitles: ["關閉", "灰階", "ClearType RGB"])
         smoothing.target = self
         smoothing.action = #selector(smoothingChanged)
-        return tab("字體", rows: [
-            row("細明體取代", fontMingLiu),
-            row("宋體取代", fontSongti),
-            note("Cyder 只設定 Wine 的字體替代規則，不會自動安裝受授權保護的字型。"),
-            row("字體平滑", smoothing),
+        return page([
+            section("字體取代", [
+                row("細明體取代", fontMingLiu),
+                row("宋體取代", fontSongti),
+            ], footer: [
+                note("Cyder 只設定 Wine 的字體替代規則，不會自動安裝受授權保護的字型。"),
+            ]),
+            section("顯示", [
+                row("字體平滑", smoothing),
+            ]),
         ])
     }
 
-    private func makeGraphicsTab() -> NSTabViewItem {
+    private func makeGraphicsTab() -> CyderSettingsPage {
         graphicsBackend.addItems(withTitles: graphicsBackendTitles)
         // Availability comes from the loaded graphics capabilities, not action validation.
         graphicsBackend.menu?.autoenablesItems = false
@@ -479,18 +843,45 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         graphicsHud.action = #selector(graphicsHudChanged)
         dxvkHudFrametimes.target = self
         dxvkHudFrametimes.action = #selector(dxvkHudFrametimesChanged)
-        graphicsHelp.textColor = .secondaryLabelColor
-        graphicsHelp.font = .systemFont(ofSize: 12)
-        graphicsHelp.maximumNumberOfLines = 4
-        graphicsHelp.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        // The popup above stays the model (its menu items carry availability
+        // and the reason a backend is unavailable); it is never shown. These
+        // radio rows show every choice with its description and reason.
+        var backendRows: [NSView] = []
+        for (index, title) in graphicsBackendTitles.enumerated() {
+            let radio = NSButton(radioButtonWithTitle: title, target: self, action: #selector(graphicsBackendRadioChanged(_:)))
+            radio.tag = index
+            radio.font = CyderDesign.Font.bodyMedium
+            radio.identifier = NSUserInterfaceItemIdentifier("settings-graphics-backend-\(index)")
+            let detail = NSTextField(wrappingLabelWithString: graphicsBackendHelp(graphicsBackendCase(at: index)))
+            configureNote(detail)
+            let reason = NSTextField(wrappingLabelWithString: "")
+            configureNote(reason)
+            reason.textColor = CyderDesign.Role.warning
+            reason.isHidden = true
+            let text = NSStackView(views: [radio, detail, reason])
+            text.orientation = .vertical
+            text.alignment = .leading
+            text.spacing = 2
+            text.edgeInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
+            text.setContentHuggingPriority(.init(1), for: .horizontal)
+            text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            for label in [detail, reason] {
+                label.translatesAutoresizingMaskIntoConstraints = false
+                label.leadingAnchor.constraint(equalTo: text.leadingAnchor, constant: 20).isActive = true
+            }
+            let row = CyderSettingsRowView(rowViews: [text], alignment: .top)
+            for label in [detail, reason] { label.preferredMaxLayoutWidth = CyderSettingsRowView.textWidth(besides: []) - 20 }
+            graphicsBackendRadios.append((index, radio, reason))
+            backendRows.append(row)
+        }
         d3dmetalStatus.textColor = .secondaryLabelColor
-        d3dmetalStatus.font = .systemFont(ofSize: 12)
+        d3dmetalStatus.font = CyderDesign.Font.body
         d3dmetalStatus.maximumNumberOfLines = 3
-        d3dmetalStatus.widthAnchor.constraint(equalToConstant: 460).isActive = true
-        gptkNote.textColor = .secondaryLabelColor
-        gptkNote.font = .systemFont(ofSize: 12)
-        gptkNote.maximumNumberOfLines = 4
-        gptkNote.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        d3dmetalStatus.lineBreakMode = .byWordWrapping
+        d3dmetalStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        d3dmetalStatus.setContentHuggingPriority(.init(1), for: .horizontal)
+        configureNote(gptkNote)
+        gptkNote.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 8
         installGptkButton.title = "安裝 GPTK…"
         installGptkButton.target = self
         installGptkButton.action = #selector(installGptk)
@@ -502,43 +893,53 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         let buttons = NSStackView(views: [installGptkButton, removeGptkButton])
         buttons.orientation = .horizontal
         buttons.spacing = 8
-        return tab("圖形", rows: [
-            row("圖形轉譯", graphicsBackend),
-            graphicsHelp,
-            row("限制幀率", dxvkFrameRate),
-            row("顯示畫面流暢度", graphicsHud),
-            row("顯示 frametimes", dxvkHudFrametimes),
-            d3dmetalStatus,
-            buttons,
-            gptkNote,
+        buttons.setContentHuggingPriority(.required, for: .horizontal)
+        let gptkRow = CyderSettingsRowView(rowViews: [d3dmetalStatus, buttons])
+        d3dmetalStatus.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 300
+        let gptk = section("D3DMetal", [gptkRow], footer: [gptkNote])
+        gptkSection = gptk
+        return page([
+            section("圖形轉譯", backendRows),
+            section("幀率與 HUD", [
+                row("限制幀率", dxvkFrameRate),
+                row("顯示畫面流暢度", graphicsHud),
+                row("顯示 frametimes", dxvkHudFrametimes, detail: note("只在選擇 DXVK HUD 時可用。")),
+            ]),
+            gptk,
         ])
     }
 
-    private func makeAdvancedTab() -> NSTabViewItem {
-        let rebuild = NSButton(title: "修復 Windows 遊戲環境…", target: self, action: #selector(rebuildEnvironment))
-        rebuild.bezelStyle = .rounded
-        let winetricks = NSButton(title: "Winetricks 元件…", target: self, action: #selector(openWinetricks))
-        winetricks.bezelStyle = .rounded
+    private func makeAdvancedTab() -> CyderSettingsPage {
         maplestoryWZCache.target = self
         maplestoryWZCache.action = #selector(maplestoryWZCacheChanged)
-        stopAllWineButton.title = "關閉所有 Windows 程序"
+        stopAllWineButton.title = "全部關閉…"
         stopAllWineButton.bezelStyle = .rounded
         stopAllWineButton.target = self
         stopAllWineButton.action = #selector(stopAllWine)
-        return tab("進階", rows: [
-            stopAllWineButton,
-            rebuild,
-            note("遊戲無法啟動或環境異常時使用。修復會保留已安裝的程式與存檔；仍無法解決時可選擇完全重設。"),
-            winetricks,
-            note("安裝 WMP、Quartz、Devenum、VB6 等元件到共用的 Windows 環境。VC++ 與 .NET Desktop Runtime 請下載官方安裝程式透過 Cyder 執行"),
-            row("MapleStory WZ 檔案讀取最佳化", maplestoryWZCache),
-            note("快取並預先讀取 MapleStory 的唯讀 WZ 資料，減少首次施放技能、進入地圖時的卡頓；如遇到異常請關閉"),
+        stopAllWineButton.identifier = NSUserInterfaceItemIdentifier("settings-stop-all-wine")
+        return page([
+            section("Windows 程序", [
+                actionRow("關閉所有 Windows 程序", detail: "結束目前 Cyder 使用的 Wine 環境中所有遊戲與相關程序；會先詢問。",
+                          symbol: "xmark.octagon.fill", color: .systemRed, button: stopAllWineButton),
+            ]),
+            section("Windows 環境", [
+                actionRow("修復 Windows 遊戲環境", detail: "遊戲無法啟動或環境異常時使用。修復會保留已安裝的程式與存檔；仍無法解決時可選擇完全重設。",
+                          symbol: "bandage.fill", color: .systemBlue,
+                          button: actionButton("修復…", #selector(rebuildEnvironment))),
+                actionRow("Winetricks 元件", detail: "安裝 WMP、Quartz、Devenum、VB6 等元件到共用的 Windows 環境。VC++ 與 .NET Desktop Runtime 請下載官方安裝程式透過 Cyder 執行",
+                          symbol: "shippingbox.fill", color: .systemBrown,
+                          button: actionButton("選擇元件…", #selector(openWinetricks))),
+            ]),
+            section("MapleStory", [
+                row("MapleStory WZ 檔案讀取最佳化", maplestoryWZCache,
+                    detail: note("快取並預先讀取 MapleStory 的唯讀 WZ 資料，減少首次施放技能、進入地圖時的卡頓；如遇到異常請關閉")),
+            ]),
         ])
     }
 
     @available(macOS 11.0, *)
-    private func makeURIHandlerTab() -> NSTabViewItem {
-        uriHandlerStatusLabel.font = .systemFont(ofSize: 11)
+    private func makeURIHandlerTab() -> CyderSettingsPage {
+        uriHandlerStatusLabel.font = CyderDesign.Font.caption
         uriHandlerStatusLabel.textColor = .secondaryLabelColor
 
         uriHandlerProgress.style = .spinning
@@ -581,7 +982,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         let tableScroll = NSScrollView()
         tableScroll.hasVerticalScroller = true
         tableScroll.autohidesScrollers = true
-        tableScroll.borderType = .bezelBorder
         tableScroll.documentView = uriHandlerTable
         tableScroll.translatesAutoresizingMaskIntoConstraints = false
 
@@ -590,42 +990,19 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         loadingRow.spacing = 8
         loadingRow.alignment = .centerY
 
-        let item = NSTabViewItem(identifier: "URI 協定")
-        item.label = "URI 協定"
-        let stack = NSStackView(views: [
-            loadingRow,
-            tableScroll,
-            uriHandlerRescanButton,
-            note("當 gamania Games Manager 在 shared bottle 註冊 gamaniagames:// 後，Cyder 可代為啟動 GGMWebStart.exe。URI 會原樣傳入 Windows，不做 percent-decoding。"),
+        tableScroll.borderType = .noBorder
+        tableScroll.drawsBackground = false
+        tableScroll.setContentHuggingPriority(.init(1), for: .horizontal)
+        loadingRow.setContentHuggingPriority(.init(1), for: .horizontal)
+        let statusRow = CyderSettingsRowView(rowViews: [loadingRow, uriHandlerRescanButton])
+        let tableRow = CyderSettingsRowView(rowViews: [tableScroll], verticalInset: 6)
+        tableRow.edgeInsets.left = 6; tableRow.edgeInsets.right = 6
+        tableScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
+        return page([
+            section("gamaniagames://", [statusRow, tableRow], footer: [
+                note("當 gamania Games Manager 在 shared bottle 註冊 gamaniagames:// 後，Cyder 可代為啟動 GGMWebStart.exe。URI 會原樣傳入 Windows，不做 percent-decoding。"),
+            ]),
         ])
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 12
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -22),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -20),
-            tableScroll.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            tableScroll.heightAnchor.constraint(equalToConstant: 120),
-        ])
-        let scroll = NSScrollView()
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.documentView = container
-        NSLayoutConstraint.activate([
-            container.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            container.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            container.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-        ])
-        item.view = scroll
-        uriHandlerTabItem = item
-        return item
     }
 
     @available(macOS 11.0, *)
@@ -743,56 +1120,63 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         return uriHandlerRows[row].record.windowsCommand
     }
 
-    private func makeDiagnosticsTab() -> NSTabViewItem {
+    private func makeDiagnosticsTab() -> CyderSettingsPage {
         wineDiagnostics.addItems(withTitles: ["安靜（預設）", "只記錄錯誤", "等待與凍結追蹤", "完整堆疊追蹤"])
         wineDiagnostics.target = self
         wineDiagnostics.action = #selector(wineDiagnosticsChanged)
 
         diagnosticsWarning.stringValue = "⚠ 除錯記錄會快速佔用磁碟空間，也可能讓遊戲變慢。問題重現後請切回「安靜」並清理記錄。"
-        diagnosticsWarning.textColor = .systemRed
-        diagnosticsWarning.font = .boldSystemFont(ofSize: 12)
+        diagnosticsWarning.textColor = CyderDesign.Role.danger
+        diagnosticsWarning.font = CyderDesign.Font.captionEmphasis
+        diagnosticsWarning.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 8
         diagnosticsWarning.isHidden = true
 
-        let inspect = NSButton(title: "檢查執行元件…", target: self, action: #selector(inspectComponents))
-        inspect.bezelStyle = .rounded
-        let export = NSButton(title: "匯出上次遊戲記錄…", target: self, action: #selector(exportLastGameLog))
-        export.bezelStyle = .rounded
-        let cleanup = NSButton(title: "清理除錯記錄…", target: self, action: #selector(cleanDebugLogs))
-        cleanup.bezelStyle = .rounded
-        return tab("除錯", rows: [
-            row("Wine 診斷記錄", wineDiagnostics),
-            diagnosticsWarning,
-            note("平時請保持「安靜」。遇到問題選「只記錄錯誤」；遊戲卡住或凍結選「等待與凍結追蹤」；「完整堆疊追蹤」記錄量最大，只在短時間重現當機時使用。"),
-            inspect,
-            note("檢查 Wine、DXVK 與 DXMT 的檔案是否完整，不會自動修復。"),
-            export,
-            note("匯出上次遊戲的記錄，方便回報問題。啟動失敗時，也可以直接複製錯誤視窗中的資訊。"),
-            cleanup,
-            note("刪除所有除錯與啟動記錄，不會影響遊戲或設定。請先關閉遊戲。"),
+        let reset = actionButton("恢復…", #selector(resetAll))
+        reset.identifier = NSUserInterfaceItemIdentifier("settings-reset-all")
+        return page([
+            section("記錄", [
+                row("Wine 診斷記錄", wineDiagnostics, detail: note("平時請保持「安靜」。遇到問題選「只記錄錯誤」；遊戲卡住或凍結選「等待與凍結追蹤」；「完整堆疊追蹤」記錄量最大，只在短時間重現當機時使用。")),
+            ], footer: [diagnosticsWarning]),
+            section("工具", [
+                actionRow("檢查執行元件", detail: "檢查 Wine、DXVK 與 DXMT 的檔案是否完整，不會自動修復。",
+                          symbol: "checkmark.seal.fill", color: .systemBlue,
+                          button: actionButton("檢查…", #selector(inspectComponents))),
+                actionRow("匯出上次遊戲記錄", detail: "匯出上次遊戲的記錄，方便回報問題。啟動失敗時，也可以直接複製錯誤視窗中的資訊。",
+                          symbol: "square.and.arrow.up.fill", color: .systemGray,
+                          button: actionButton("匯出…", #selector(exportLastGameLog))),
+                actionRow("清理除錯記錄", detail: "刪除所有除錯與啟動記錄，不會影響遊戲或設定。請先關閉遊戲。",
+                          symbol: "trash.fill", color: .systemRed,
+                          button: actionButton("清理…", #selector(cleanDebugLogs))),
+                actionRow("全部恢復預設值", detail: "把所有偏好設定恢復為預設值，不會刪除遊戲所需元件、遊戲或個人檔案；會先詢問。",
+                          symbol: "arrow.counterclockwise", color: .systemGray,
+                          button: reset),
+            ]),
         ])
     }
 
-    private func tab(_ title: String, rows: [NSView]) -> NSTabViewItem {
-        let item = NSTabViewItem(identifier: title)
-        item.label = title
-        let stack = NSStackView(views: rows)
+    /// A page: a scrolling column of sections on the page background.
+    private func page(_ sections: [NSView]) -> CyderSettingsPage {
+        let stack = NSStackView(views: sections)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 20
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
+        stack.fillWidth()
+        let container = CyderSettingsFlippedView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        let inset = CyderSettingsLayout.pageInset
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 24),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 22),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -22),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -inset),
         ])
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        scroll.drawsBackground = true
+        scroll.backgroundColor = CyderSettingsLayout.pageFill
         scroll.documentView = container
         NSLayoutConstraint.activate([
             container.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
@@ -800,23 +1184,93 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             container.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             container.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
         ])
-        item.view = scroll
-        return item
+        return CyderSettingsPage(view: scroll)
     }
 
-    private func row(_ title: String, _ control: NSView) -> NSView {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
-        control.setAccessibilityLabel(title)
-        let spacer = NSView()
-        let stack = NSStackView(views: [label, spacer, control])
-        stack.orientation = .horizontal
-        stack.alignment = .centerY
-        stack.widthAnchor.constraint(equalToConstant: 470).isActive = true
+    /// A titled group of rows, with optional notes under it.
+    private func section(_ title: String, _ rows: [NSView], footer: [NSView] = []) -> NSStackView {
+        let heading = NSTextField(labelWithString: title)
+        heading.font = CyderDesign.Font.captionEmphasis
+        heading.textColor = .secondaryLabelColor
+        heading.setAccessibilityRole(.staticText)
+        let headingRow = NSStackView(views: [heading])
+        headingRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        let group = CyderSettingsGroupView(rows: rows)
+        let footerStack = NSStackView(views: footer)
+        footerStack.orientation = .vertical
+        footerStack.alignment = .leading
+        footerStack.spacing = 6
+        footerStack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        for label in footer.compactMap({ $0 as? NSTextField }) {
+            label.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 8
+        }
+        for view in footer {
+            footerObservations.append(view.observe(\.isHidden, options: [.initial]) { [weak footerStack] _, _ in
+                DispatchQueue.main.async {
+                    guard let footerStack else { return }
+                    footerStack.isHidden = footerStack.arrangedSubviews.allSatisfy(\.isHidden)
+                }
+            })
+        }
+        let stack = NSStackView(views: footer.isEmpty ? [headingRow, group] : [headingRow, group, footerStack])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.fillWidth()
         return stack
     }
 
-    private func note(_ text: String) -> NSView {
+    /// A row with a title (and an optional description under it) and a
+    /// control aligned to the trailing edge.
+    private func row(_ title: String, _ control: NSView, detail: NSView? = nil) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = CyderDesign.Font.body
+        control.setAccessibilityLabel(title)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let text = NSStackView(views: [label] + (detail.map { [$0] } ?? []))
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = CyderSettingsRowView(rowViews: [text, control])
+        if let detail = detail as? NSTextField {
+            detail.preferredMaxLayoutWidth = CyderSettingsRowView.textWidth(besides: [control.fittingSize.width])
+        }
+        return row
+    }
+
+    /// A row that runs an action: icon, title, description, button.
+    private func actionRow(_ title: String, detail: String, symbol: String, color: NSColor, button: NSButton) -> NSView {
+        let chip = CyderSettingsChipView(symbol: symbol, color: color, size: 26)
+        let label = NSTextField(labelWithString: title)
+        label.font = CyderDesign.Font.body
+        let description = NSTextField(wrappingLabelWithString: detail)
+        configureNote(description)
+        description.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let text = NSStackView(views: [label, description])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.setAccessibilityLabel(title)
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let row = CyderSettingsRowView(rowViews: [chip, text, button], verticalInset: 11)
+        description.preferredMaxLayoutWidth = CyderSettingsRowView.textWidth(besides: [chip.fittingSize.width, button.fittingSize.width])
+        return row
+    }
+
+    private func actionButton(_ title: String, _ action: Selector) -> NSButton {
+        let button = NSButton(title: title, target: self, action: action)
+        button.bezelStyle = .rounded
+        return button
+    }
+
+    private func note(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         configureNote(label)
         return label
@@ -824,9 +1278,9 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     private func configureNote(_ label: NSTextField) {
         label.textColor = .secondaryLabelColor
-        label.font = .systemFont(ofSize: 12)
-        label.maximumNumberOfLines = 7
-        label.widthAnchor.constraint(equalToConstant: 460).isActive = true
+        label.font = CyderDesign.Font.caption
+        label.maximumNumberOfLines = 0
+        label.isSelectable = false
     }
 
     private func updateWineLocaleDescription() {
@@ -855,9 +1309,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
                 control.isEnabled = !environmentBusy && (control.action.map { navigation.contains($0) } == true || enabled)
             }
             for child in view.subviews { visit(child) }
-            if let tabs = view as? NSTabView {
-                tabs.tabViewItems.compactMap { $0.view }.forEach(visit)
-            }
         }
         if let content = window?.contentView { visit(content) }
         retrySettingsButton.isEnabled = !environmentBusy
@@ -969,16 +1420,22 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     private func setNormalStatus(_ message: String = "設定已儲存") {
         retrySettingsButton.isHidden = true
+        showStatus(message)
+    }
+
+    /// Every header status change goes through here, so the green "saved"
+    /// dot shows only beside a saved message.
+    private func showStatus(_ message: String, color: NSColor = .secondaryLabelColor, bold: Bool = false) {
         status.stringValue = message
-        status.textColor = .secondaryLabelColor
-        status.font = .systemFont(ofSize: 11)
+        status.toolTip = message
+        status.textColor = color
+        status.font = bold ? CyderDesign.Font.captionEmphasis : CyderDesign.Font.caption
+        statusDot.isHidden = message != "設定已儲存" && message != "已儲存"
     }
 
     private func showDeferredSettingsNotice() {
         applyButton.isHidden = false
-        status.stringValue = "待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。"
-        status.textColor = .systemOrange
-        status.font = .boldSystemFont(ofSize: 11)
+        showStatus("待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。", color: CyderDesign.Role.warning, bold: true)
     }
 
     private func saveImmediately(registrySetting: String? = nil, deferredChange: Bool = false) {
@@ -1004,14 +1461,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         isDirty = true
         guard await saveControls(persistDeferredSettings: !running, revision: revision, needsPrefixApply: requiresPrefixApply), settingsRevision == revision else { return }
         if !running && requiresPrefixApply {
-            status.stringValue = "正在套用設定…"
+            showStatus("正在套用設定…")
             let ok = await onImmediateSave?(registrySetting ?? "all") ?? false
             guard settingsRevision == revision else { return }
             prefixApplyPending = !ok
             if !ok {
                 showSettingsIssue("設定已儲存，但無法更新 Windows 環境；可重試。")
-                status.textColor = .systemRed
-                status.font = .systemFont(ofSize: 11)
+                showStatus(status.stringValue, color: CyderDesign.Role.danger)
                 return
             }
         }
@@ -1044,15 +1500,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             return
         }
         let draft = draftApplyEnvironment()
-        status.stringValue = "正在套用設定…"
-        status.textColor = .secondaryLabelColor
+        showStatus("正在套用設定…")
         onSaveStarted?()
         let ok = await onApplyWhileRunning?(draft) ?? false
         onSaveFailed?() // clears setup chrome; success path still continues below
         guard settingsRevision == revision else { return }
         guard ok else {
-            status.stringValue = "無法寫入 Windows 環境；設定尚未儲存"
-            status.textColor = .systemRed
+            showStatus("無法寫入 Windows 環境；設定尚未儲存", color: CyderDesign.Role.danger)
             return
         }
         guard await saveControls(persistDeferredSettings: true, revision: revision), settingsRevision == revision else { return }
@@ -1200,15 +1654,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         stopAllWineButton.isEnabled = false
-        status.stringValue = "正在關閉 Windows 程序…"
-        status.textColor = .secondaryLabelColor
+        showStatus("正在關閉 Windows 程序…")
         Task { @MainActor [weak self] in
             guard let self else { return }
             let ok = await self.onStopAllWine?() ?? false
             self.stopAllWineButton.isEnabled = !self.environmentBusy
             self.refreshRunningChrome(persistPendingWhenIdle: ok)
-            self.status.stringValue = ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認"
-            self.status.textColor = ok ? .secondaryLabelColor : .systemRed
+            self.showStatus(ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認", color: ok ? .secondaryLabelColor : CyderDesign.Role.danger)
         }
     }
 
@@ -1419,7 +1871,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             draft.perProfile[profileID] = next
         }
         let patch = CyderSettingsPatch(before: settingsValue, after: draft)
-        status.stringValue = "正在儲存…"
+        showStatus("正在儲存…")
         return await withCheckedContinuation { continuation in
             var replied = false
             settingsAccess.perform({ store in try store.apply(patch); return store.value }) { [weak self] update in
@@ -1601,14 +2053,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         dxvkHudFrametimes.isHidden = !showDxvkFrametimes
         dxvkHudFrametimes.isEnabled = enableDxvkFrametimes && !environmentBusy
         (dxvkHudFrametimes.superview as? NSStackView)?.isHidden = !showDxvkFrametimes
-        graphicsHelp.stringValue = switch backend {
-        case .default: "帶入預載的遊戲專屬設定；MapleStory 在 macOS 與 GPU 支援時自動選 DXMT，否則使用 DXVK。"
-            + (CyderGraphicsCapabilities.dxmtUnavailableReason(hasDxmt: presentation.hasDxmt).map { "\n" + $0 } ?? "")
-        case .wined3d: "使用 Wine 內建 Direct3D；相容性較廣，但效能通常較差。"
-        case .dxvk: "使用 DXVK 將 Direct3D 轉為 Vulkan，再由 MoltenVK 轉為 Metal。"
-        case .dxmt: "使用 DXMT 將 Direct3D 直接轉為 Metal；需要 macOS 15+、支援的 GPU（Metal GPU Family Mac 2）與引擎內建 DXMT。"
-        case .d3dmetal: "使用 Apple D3DMetal／GPTK；需要 macOS 14+ 與可用的 GPTK。"
-        }
+        syncGraphicsBackendRadios()
         gptkNote.stringValue = "D3DMetal 可使用本機 CrossOver 內附的 GPTK，或自行從 Apple 下載並安裝；若兩者皆有，Cyder 優先使用已安裝版本。"
         if let line = presentation.gptkStatus {
             d3dmetalStatus.stringValue = line
@@ -1617,14 +2062,55 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
                 ? "D3DMetal 不可用：找不到 CrossOver 或已安裝的 GPTK"
                 : "D3DMetal 不可用：需要 macOS 14+"
         }
-        // d3dmetalStatus and gptkNote sit directly in the tab stack; hide only
-        // the views themselves, not superview (that would hide the whole tab).
-        d3dmetalStatus.isHidden = !showGptkControls
-        installGptkButton.isHidden = !showGptkControls
         removeGptkButton.isHidden = !presentation.hasInstalledGptk
-            || !showGptkControls
-        (installGptkButton.superview as? NSStackView)?.isHidden = !showGptkControls
-        gptkNote.isHidden = !showGptkControls
+        gptkSection?.isHidden = !showGptkControls
+    }
+
+    private func graphicsBackendHelp(_ backend: CyderGraphicsBackend) -> String {
+        switch backend {
+        case .default: "帶入預載的遊戲專屬設定；MapleStory 在 macOS 與 GPU 支援時自動選 DXMT，否則使用 DXVK。"
+            + (CyderGraphicsCapabilities.dxmtUnavailableReason(hasDxmt: presentation.hasDxmt).map { "\n" + $0 } ?? "")
+        case .wined3d: "使用 Wine 內建 Direct3D；相容性較廣，但效能通常較差。"
+        case .dxvk: "使用 DXVK 將 Direct3D 轉為 Vulkan，再由 MoltenVK 轉為 Metal。"
+        case .dxmt: "使用 DXMT 將 Direct3D 直接轉為 Metal；需要 macOS 15+、支援的 GPU（Metal GPU Family Mac 2）與引擎內建 DXMT。"
+        case .d3dmetal: "使用 Apple D3DMetal／GPTK；需要 macOS 14+ 與可用的 GPTK。"
+        }
+    }
+
+    /// Popup index → backend, regardless of availability (for descriptions).
+    private func graphicsBackendCase(at index: Int) -> CyderGraphicsBackend {
+        switch index {
+        case 1: return .d3dmetal
+        case 2: return .dxmt
+        case 3: return .dxvk
+        case 4: return .wined3d
+        default: return .default
+        }
+    }
+
+    /// Mirror the popup model onto the radio rows: selection, availability
+    /// and the reason a backend cannot be chosen.
+    private func syncGraphicsBackendRadios() {
+        let selected = graphicsBackend.indexOfSelectedItem
+        for (index, radio, reason) in graphicsBackendRadios {
+            let item = graphicsBackend.item(at: index)
+            let available = item?.isEnabled ?? false
+            radio.state = index == selected ? .on : .off
+            radio.isEnabled = available && baseSettingsControlsEnabled && !environmentBusy
+            reason.stringValue = available ? "" : "不可用：" + (item?.toolTip ?? "目前無法使用")
+            reason.isHidden = available
+        }
+        if let detail = graphicsBackendRadios.first.flatMap({ ($0.radio.superview as? NSStackView)?.arrangedSubviews[1] as? NSTextField }) {
+            detail.stringValue = graphicsBackendHelp(.default)
+        }
+    }
+
+    @objc private func graphicsBackendRadioChanged(_ sender: NSButton) {
+        guard !environmentBusy, graphicsBackend.item(at: sender.tag)?.isEnabled == true else {
+            syncGraphicsBackendRadios(); return
+        }
+        graphicsBackend.selectItem(at: sender.tag)
+        graphicsBackendChanged()
     }
 
     private func showGptkAlert(title: String, message: String) {

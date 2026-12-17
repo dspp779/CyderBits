@@ -31,6 +31,11 @@ engine checkout.
 7. **Docs:** user-facing docs are zh-TW; agent and process guides are English.
    When a session teaches something reusable, update the matching skill or doc
    in the same change.
+8. **Keep game diagnosis clean-room.** A finding may become a Wine bug
+   report, so follow Wine's *Clean Room Guidelines*: no disassembly, source
+   or debug symbols of Microsoft code, no ReactOS, no `+relay` on native
+   Microsoft DLLs. Checklist: section 10 of the engine's
+   `docs/upstream-contribution-plan.md`.
 
 ## How to
 
@@ -65,6 +70,7 @@ graphics only from an app it can verify as signed by the Cyder team):
 | Wrong archive ended up in the app | The app bundles every archive in the graphics folder; packers reuse old archives | Keep only what ships in that folder; repack with `--force` after a DXVK change |
 | Someone quotes `1.4.2` / `1.2.10` as a DXVK version | Those are **MoltenVK** versions (0.15.0+ ships only 1.4.2) | DXVK is always 1.10.3; DXMT is upstream 0.80 with a Developer ID signature |
 | A button draws as a flat square box on macOS 12–15 but fine on 26+ | `NSButton()` leaves the bezel style at 0, which only macOS 26+ treats as automatic | Set `bezelStyle` on every button; `tests/test-cyder-button-bezel.sh` checks it |
+| A custom view paints over its neighbour (a sidebar vanishes) on macOS 14+ | Views no longer clip to bounds, so `draw(_:)`'s `dirtyRect` can extend past the view | Fill `bounds.intersection(dirtyRect)`, never `dirtyRect` alone; check with an offscreen render of the whole window |
 | Long build hangs with no output | Checkout under `~/Documents`, `~/Desktop` or `~/Downloads` | Keep checkouts under `~/ogom` |
 
 Fixed product facts: DXVK 2 is not shipped until it passes game testing.
@@ -73,8 +79,10 @@ need macOS 12+.
 
 ## Skills
 
-Skills are in `.agents/skills/`. Claude Code does not load them automatically:
-read the `SKILL.md` before starting that kind of work.
+Skills are in `.agents/skills/`; `.claude/skills` is a link to that folder so
+Claude Code loads them too (from the next session on). Edit skills only under
+`.agents/skills/`. If a skill was not offered, read its `SKILL.md` before
+starting that kind of work.
 
 | Work | Skill |
 |---|---|
@@ -84,10 +92,10 @@ read the `SKILL.md` before starting that kind of work.
 | Checking a built `Cyder.app` or zip | `cyder-release-verify` |
 | Wine engine work | `cyder-wine-engine-redirect` |
 
-References: `docs/development-testing.md`, `docs/release-pipeline.zh-TW.md`,
+References: `docs/development-testing.md`, `docs/ui-design-spec.md` (shared UI tokens), `docs/release-pipeline.zh-TW.md`,
 `docs/release-signing.zh-TW.md`, `docs/launch-detection.md` (when Cyder shows
 `CYD-WIN-002`).
 
 `AGENTS.md` is the only instruction file. `CLAUDE.md` is a one-line
-`@AGENTS.md` import because Claude Code reads `CLAUDE.md`; add no other
-per-tool files.
+`@AGENTS.md` import because Claude Code reads `CLAUDE.md`, and `.claude/skills`
+is a link, not a copy; add no other per-tool files.

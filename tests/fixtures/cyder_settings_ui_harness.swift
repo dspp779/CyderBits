@@ -16,15 +16,34 @@ func views(_ root: NSView) -> [NSView] {
         guard seen.insert(ObjectIdentifier(view)).inserted else { return }
         result.append(view)
         view.subviews.forEach(visit)
-        if let tabs = view as? NSTabView { tabs.tabViewItems.compactMap { $0.view }.forEach(visit) }
     }
     visit(root); return result
+}
+/// Every text in a window uses the shared type scale (cyder_design.swift):
+/// 15 / 13 / 11pt, and 12pt only for a library tile's name or monospaced input.
+func typeScaleViolations(_ root: NSView) -> [String] {
+    views(root).compactMap { view -> String? in
+        let font: NSFont?
+        if let text = view as? NSTextView { font = text.font }
+        else if let control = view as? NSControl, !(view is NSScroller) { font = control.font }
+        else { font = nil }
+        guard let font else { return nil }
+        let size = font.pointSize
+        let named12 = size == CyderDesign.Font.exceptionSize
+            && (font.fontDescriptor.symbolicTraits.contains(.monoSpace) || view.identifier?.rawValue == "library-tile-name")
+        if CyderDesign.Font.sizes.contains(size) && (size != CyderDesign.Font.exceptionSize || named12) { return nil }
+        let text = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title ?? view.identifier?.rawValue ?? ""
+        return "\(type(of: view)) '\(text)' \(size)pt"
+    }
 }
 func renderScrollingUI(_ window: NSWindow, name: String, tab: String? = nil) throws {
     guard let folder = ProcessInfo.processInfo.environment["CYDER_SCROLL_UI_RENDER_DIR"],
           let content = window.contentView else { return }
-    if let tab, let tabs = views(content).compactMap({ $0 as? NSTabView }).first,
-       let item = tabs.tabViewItems.first(where: { $0.label == tab }) { tabs.selectTabViewItem(item) }
+    if let tab, let preferences = window.windowController as? CyderSettingsWindowController {
+        preferences.selectPage(tab)
+    } else if let tab, let options = window.windowController as? CyderGameSettingsWindowController {
+        options.selectPage(tab)
+    }
     content.layoutSubtreeIfNeeded()
     if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
         content.cacheDisplay(in: content.bounds, to: bitmap)
@@ -61,11 +80,61 @@ diagnosticState = { "applied=\(applied); " + controls.compactMap { ($0 as? NSTex
 let retina = controls.first { $0.identifier?.rawValue == "settings-retina" } as! NSSwitch
 check(!retina.isEnabled)
 check(!controls.contains { ($0 as? NSButton)?.title == "打開遊戲庫…" }, "preferences still exposes the library button")
-let settingsTabs = controls.compactMap { $0 as? NSTabView }.first!
-let generalViews = views(settingsTabs.tabViewItems.first { $0.label == "一般" }!.view!)
-let advancedViews = views(settingsTabs.tabViewItems.first { $0.label == "進階" }!.view!)
-check(!generalViews.contains { ($0 as? NSButton)?.title == "關閉所有 Windows 程序" })
-check(advancedViews.contains { ($0 as? NSButton)?.title == "關閉所有 Windows 程序" }, "stop action missing from advanced tab")
+// Sidebar navigation: seven pages, all kept in the view tree, one visible.
+check(!controls.contains { $0 is NSTabView }, "preferences still use a tab view")
+let pageTitles = ["一般", "顯示", "字體", "圖形", "進階", "URI 協定", "除錯"]
+func page(_ title: String) -> NSView { controls.first { $0.identifier?.rawValue == "settings-page-" + title }! }
+let navItems = controls.compactMap { $0 as? CyderSettingsNavItemView }
+check(navItems.map(\.title) == pageTitles, "sidebar pages: \(navItems.map(\.title))")
+check(preferences.selectedPageTitle == "一般" && !page("一般").isHidden && page("顯示").isHidden)
+check(navItems[3].accessibilityPerformPress() && preferences.selectedPageTitle == "圖形")
+check(page("一般").isHidden && !page("圖形").isHidden && navItems[3].isAccessibilitySelected() && !navItems[0].isAccessibilitySelected())
+preferences.selectPage("一般")
+check(pageTitles.filter { !page($0).isHidden } == ["一般"], "more than one page visible")
+// Real mouse path: the title bar must not swallow sidebar clicks, and a
+// click keeps keyboard focus on the sidebar so arrow keys move pages.
+let prefsWindow = preferences.window!, themeFrame = prefsWindow.contentView!.superview!
+func windowPoint(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
+func mouse(_ type: NSEvent.EventType, _ point: NSPoint) -> NSEvent {
+    NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                       windowNumber: prefsWindow.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+}
+let displayItem = navItems[1], displayPoint = windowPoint(displayItem)
+check(themeFrame.hitTest(displayPoint)?.isDescendant(of: displayItem) == true, "sidebar click does not reach its item")
+// The window cannot become key in this background test process, so the
+// hit test above stands in for routing; the item's own handler runs here.
+prefsWindow.makeFirstResponder(nil)
+displayItem.mouseDown(with: mouse(.leftMouseDown, displayPoint))
+check(preferences.selectedPageTitle == "顯示", "mouse click did not select 顯示 (key=\(prefsWindow.isKeyWindow), responder=\(String(describing: prefsWindow.firstResponder)))")
+let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: prefsWindow.windowNumber,
+                            context: nil, characters: "\u{F701}", charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125)!
+prefsWindow.sendEvent(down)
+check(preferences.selectedPageTitle == "字體", "down arrow did not move to the next page: \(preferences.selectedPageTitle)")
+preferences.selectPage("一般")
+// The content column once painted over the sidebar (dirtyRect past its
+// bounds). Render the window and look inside the 圖形 chip for its orange.
+func pixel(in view: NSView, at local: NSPoint) -> NSColor {
+    let content = prefsWindow.contentView!
+    content.layoutSubtreeIfNeeded()
+    let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+    content.cacheDisplay(in: content.bounds, to: bitmap)
+    let point = view.convert(local, to: content), scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+    return bitmap.colorAt(x: Int(point.x * scale), y: Int((content.bounds.height - point.y) * scale))!.usingColorSpace(.sRGB)!
+}
+let graphicsChip = navItems[3].subviews.first!.subviews.first!
+let chipColor = pixel(in: graphicsChip, at: NSPoint(x: 4, y: graphicsChip.bounds.midY))
+check(chipColor.redComponent > 0.8 && chipColor.blueComponent < 0.4, "sidebar chip not drawn: \(chipColor)")
+let generalViews = views(page("一般")), advancedViews = views(page("進階")), debugViews = views(page("除錯"))
+let stopAll = controls.first { $0.identifier?.rawValue == "settings-stop-all-wine" } as! NSButton
+check(!generalViews.contains(stopAll))
+check(advancedViews.contains(stopAll), "stop action missing from advanced page")
+// 全部恢復預設值 lives with the other tools on 除錯, not on every page.
+let resetAll = controls.first { $0.identifier?.rawValue == "settings-reset-all" } as! NSButton
+check(debugViews.contains(resetAll), "reset all is not on the debug page")
+check(controls.filter { ($0 as? NSTextField)?.stringValue == "全部恢復預設值" }.count == 1)
+check(!controls.contains { ($0 as? NSButton)?.title == "全部恢復預設值…" }, "reset all still in the footer")
+// Rows keep their control's superview as the row, so hiding it hides the row.
+check(retina.superview is CyderSettingsRowView, "retina switch is not directly in its row")
 for _ in 0..<40 { preferences.prepareForDisplay() }
 var ticked = false; DispatchQueue.main.async { ticked = true }
 pump { ticked && controls.contains { ($0 as? NSTextField)?.stringValue.contains("讀取尚未確認") == true } }
@@ -77,6 +146,10 @@ pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("儲存尚
 check(applied == 0)
 pendingSave.signal()
 pump { applied == 1 && controls.contains { ($0 as? NSTextField)?.stringValue == "設定已儲存" } }
+// The green dot sits beside 設定已儲存 only.
+let statusLabel = controls.compactMap { $0 as? NSTextField }.first { $0.stringValue == "設定已儲存" }!
+let statusDot = statusLabel.superview!.subviews.first { !($0 is NSControl) && $0.frame.width == 6 }!
+check(!statusDot.isHidden, "saved status lacks its dot")
 let saved = try CyderSettingsStore.readValidated(at: settingsURL)
 check(saved.retinaMode, "formal settings action did not persist")
 // A newer identical edit can arrive while the first write is physically busy.
@@ -86,10 +159,13 @@ check(retina.sendAction(retina.action!, to: retina.target))
 pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("儲存尚未確認") == true } }
 check(retina.sendAction(retina.action!, to: retina.target))
 pump { controls.contains { ($0 as? NSTextField)?.stringValue.contains("草稿尚未儲存") == true } }
+check(statusDot.isHidden, "saved dot shown beside an unsaved draft")
 secondPendingSave.signal(); pump { !access.isBusy }
 check(applied == 1)
 let retry = controls.compactMap { $0 as? NSButton }.first { $0.title == "重試" }!
-check(!retry.isHidden); retry.performClick(nil)
+check(!retry.isHidden)
+check(themeFrame.hitTest(windowPoint(retry)) === retry, "the title bar covers 重試 in the header")
+retry.performClick(nil)
 pump { applied == 2 && controls.contains { ($0 as? NSTextField)?.stringValue == "設定已儲存" } }
 let retried = try CyderSettingsStore.readValidated(at: settingsURL)
 check(!retried.retinaMode)
@@ -106,6 +182,50 @@ let gameScrolling = gameControls.first { $0.identifier?.rawValue == "game-settin
 check(gameScrolling.itemTitles == CyderScrolling.gameTitles)
 pump { saveButton.isEnabled && gameRetina.isEnabled }
 check(gameControls.contains { ($0 as? NSTextField)?.stringValue.contains("同一 prefix 內同名 EXE") == true })
+// Header and page switcher: pages stay in the view tree, one is shown;
+// 字體 is a page only while 自訂字體 is on, and the selection survives.
+let gameWindow = options.window!, gameFrame = gameWindow.contentView!.superview!
+func gamePage(_ title: String) -> NSView { gameControls.first { $0.identifier?.rawValue == "game-settings-page-\(title)" }! }
+let pageSwitch = gameControls.first { $0.identifier?.rawValue == "game-settings-pages" } as! NSSegmentedControl
+let customFonts = gameControls.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "自訂字體" }!
+let removeLink = gameControls.first { $0.identifier?.rawValue == "game-settings-remove-profile" } as! NSButton
+check(customFonts.state == .off && pageSwitch.segmentCount == 2, "字體 page shown without custom fonts")
+check(["一般", "顯示", "字體"].filter { !gamePage($0).isHidden } == ["一般"], "options: more than one page visible")
+for view in [pageSwitch, removeLink] as [NSView] {
+    let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    check(gameFrame.hitTest(point)?.isDescendant(of: view) == true, "title bar covers \(view.identifier?.rawValue ?? "")")
+}
+check(!removeLink.isHidden && removeLink.isEnabled, "independent game lacks the remove link")
+check(gameControls.contains { ($0 as? NSTextField)?.stringValue == "獨立設定" && !$0.isHidden })
+customFonts.state = .on; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(pageSwitch.segmentCount == 3 && pageSwitch.label(forSegment: 2) == "字體")
+pageSwitch.selectedSegment = 2; _ = pageSwitch.sendAction(pageSwitch.action!, to: pageSwitch.target)
+check(options.selectedPageTitle == "字體" && !gamePage("字體").isHidden && gamePage("一般").isHidden)
+customFonts.state = .off; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(pageSwitch.segmentCount == 2 && options.selectedPageTitle == "一般" && gamePage("字體").isHidden,
+      "turning custom fonts off left the fonts page selected")
+pageSwitch.selectedSegment = 1; _ = pageSwitch.sendAction(pageSwitch.action!, to: pageSwitch.target)
+check(options.selectedPageTitle == "顯示")
+customFonts.state = .on; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(options.selectedPageTitle == "顯示", "showing the fonts page moved the selection")
+customFonts.state = .off; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+options.selectPage("一般")
+let testButton = gameControls.first { $0.identifier?.rawValue == "game-settings-test" } as! NSButton
+check(testButton.toolTip?.contains("last-launch.log") == true, "launch hint lost")
+// A game in the shared environment: no badge, no remove link; a missing
+// EXE says why testing is off.
+let goneGame = CyderGameRecord(id: "profile-cccccccccccccccccccccccc", executablePath: root.appendingPathComponent("gone.exe").path)
+let sharedOptions = CyderGameSettingsWindowController(game: goneGame, independent: false, settingsAccess: gameAccess)
+sharedOptions.showWindow(nil)
+let sharedViews = views(sharedOptions.window!.contentView!)
+let sharedTest = sharedViews.first { $0.identifier?.rawValue == "game-settings-test" } as! NSButton
+pump { sharedViews.contains { ($0 as? NSTextField)?.stringValue.contains("找不到遊戲執行檔") == true } }
+check(!sharedTest.isEnabled)
+check((sharedViews.first { $0.identifier?.rawValue == "game-settings-remove-profile" } as! NSButton).isHidden)
+check(!sharedViews.contains { ($0 as? NSTextField)?.stringValue == "獨立設定" && !($0.superview?.isHidden ?? true) },
+      "shared game shows the independent badge")
+check(sharedViews.contains { ($0 as? NSTextField)?.stringValue == "使用共用的 Windows 環境" })
+sharedOptions.close()
 try renderScrollingUI(options.window!, name: "game-scrolling")
 try renderScrollingUI(options.window!, name: "game-display", tab: "顯示")
 var savedEvents = 0
@@ -155,6 +275,40 @@ for (state, expected) in [(NSControl.StateValue.on, CyderScrolling.precise), (.o
     pump { (try? CyderSettingsStore.readValidated(at: settingsURL).scrolling) == expected }
 }
 check(scrollingRegistryApplies == 0, "scrolling preference edited a live prefix")
+// Graphics backends are radio rows; an unavailable one says why.
+let backendRadios = (0..<5).map { index in scrollingViews.first { $0.identifier?.rawValue == "settings-graphics-backend-\(index)" } as! NSButton }
+check(backendRadios.map(\.title) == ["預設", "D3DMetal", "DXMT", "DXVK", "WineD3D"])
+check(backendRadios[0].state == .on && backendRadios.dropFirst().allSatisfy { $0.state == .off })
+// Availability comes from the runtime presentation; drive it both ways.
+func reasonLabel(_ radio: NSButton) -> NSTextField { (radio.superview as! NSStackView).arrangedSubviews[2] as! NSTextField }
+scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
+scrollPreferences.environmentPreparationDidFinish()
+pump { !backendRadios[1].isEnabled && !backendRadios[3].isEnabled }
+check(!reasonLabel(backendRadios[1]).isHidden && reasonLabel(backendRadios[1]).stringValue.hasPrefix("不可用：")
+      && (reasonLabel(backendRadios[1]).stringValue.contains("macOS 14+") || reasonLabel(backendRadios[1]).stringValue.contains("GPTK")),
+      "unavailable D3DMetal does not show its reason: \(reasonLabel(backendRadios[1]).stringValue)")
+check(!reasonLabel(backendRadios[3]).isHidden && reasonLabel(backendRadios[3]).stringValue.contains("DXVK"), "unavailable DXVK does not say why")
+check(reasonLabel(backendRadios[0]).isHidden && reasonLabel(backendRadios[4]).isHidden, "always-available backends show a reason")
+var capable = CyderSettingsPresentation(); capable.hasD3DMetal = true; capable.hasDxvk = true
+scrollPreferences.runtimePresentationReader = { capable }
+scrollPreferences.environmentPreparationDidFinish()
+pump { backendRadios[3].isEnabled }
+check(reasonLabel(backendRadios[3]).isHidden, "available DXVK still shows a reason")
+if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 14 {
+    check(backendRadios[1].isEnabled && reasonLabel(backendRadios[1]).isHidden, "D3DMetal stays unavailable with GPTK present")
+}
+scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
+scrollPreferences.environmentPreparationDidFinish()
+pump { !backendRadios[1].isEnabled }
+check(backendRadios[4].isEnabled && backendRadios[0].isEnabled)
+backendRadios[4].performClick(nil)
+pump { (try? CyderSettingsStore.readValidated(at: settingsURL).graphicsBackend) == .wined3d }
+check(backendRadios[4].state == .on && backendRadios[0].state == .off, "radio rows did not follow the choice")
+backendRadios[1].state = .on
+check(backendRadios[1].sendAction(backendRadios[1].action!, to: backendRadios[1].target))
+check(backendRadios[1].state == .off && backendRadios[4].state == .on, "unavailable backend was selected")
+backendRadios[0].performClick(nil)
+pump { (try? CyderSettingsStore.readValidated(at: settingsURL).graphicsBackend) == .default }
 check(scrollingViews.contains { ($0 as? NSTextField)?.stringValue == "啟用 macOS 平滑高解析度滾動，可能會造成滾動速度過快。" })
 try renderScrollingUI(scrollPreferences.window!, name: "global-scrolling", tab: "一般")
 scrollPreferences.close(); scrollAccess.quiesce()
@@ -301,6 +455,8 @@ lateReadUI.updateEnvironmentState(.preparing("fixture preparation"))
 let lateReadViews = views(lateReadUI.window!.contentView!)
 lateReadGate.signal(); pump { !lateReadAccess.isBusy }
 check(lateReadViews.compactMap { $0 as? NSControl }.allSatisfy { !$0.isEnabled }, "late reload unlocked preparing settings")
+let lockedNav = lateReadViews.compactMap { $0 as? CyderSettingsNavItemView }
+check(lockedNav.last!.accessibilityPerformPress() && lateReadUI.selectedPageTitle == "除錯", "sidebar locked during preparation")
 lateReadUI.updateEnvironmentState(.current(.ready))
 let restoredRetina = lateReadViews.first { $0.identifier?.rawValue == "settings-retina" } as! NSSwitch
 check(restoredRetina.isEnabled)
@@ -315,5 +471,34 @@ if let path = ProcessInfo.processInfo.environment["CYDER_TEST_RENDER"] {
     }
 }
 preferences.close(); options.close(); access.quiesce(); gameAccess.quiesce(); delayed.quiesce()
+for (name, window) in [("preferences", preferences.window!), ("game options", options.window!), ("shared game options", sharedOptions.window!)] {
+    let bad = typeScaleViolations(window.contentView!.superview!)
+    check(bad.isEmpty, "\(name) leaves the type scale: \(bad)")
+}
+// Winetricks picker: the list is as tall as its rows (no gap above a short
+// list) and starts at the top when it has to scroll.
+func checkWinetricksList(_ groups: [(String, [CyderWinetricksComponent])], name: String) {
+    let (scroll, checkboxes) = cyderWinetricksPickerList(groups)
+    let document = scroll.documentView!
+    let window = NSWindow(contentRect: scroll.frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.contentView = scroll
+    scroll.layoutSubtreeIfNeeded()
+    let natural = document.frame.height
+    check(natural > 0, "\(name): list has no height")
+    check(abs(scroll.frame.height - min(natural, 310)) < 1,
+          "\(name): picker list is \(scroll.frame.height)pt for \(natural)pt of rows (gap above the list)")
+    let first = checkboxes.first!.0
+    check(!first.visibleRect.isEmpty, "\(name): first checkbox starts out of view")
+    let top = first.convert(first.bounds, to: scroll)
+    let fromTop = scroll.isFlipped ? top.minY : scroll.bounds.height - top.maxY
+    check(fromTop < 40, "\(name): first checkbox is \(fromTop)pt below the list top")
+    let last = checkboxes.last!.0
+    let lastInDocument = last.convert(last.bounds, to: document)
+    check(natural - lastInDocument.maxY >= 3, "\(name): no room below the last checkbox for its focus ring")
+}
+checkWinetricksList(cyderWinetricksComponentGroups, name: "shipped catalog")
+checkWinetricksList([("A", (0..<12).map { CyderWinetricksComponent(title: "Item \($0)", verb: "v\($0)") }),
+                     ("B", (0..<12).map { CyderWinetricksComponent(title: "Item B\($0)", verb: "b\($0)") })],
+                    name: "long catalog")
 try Data("completed\n".utf8).write(to: root.appendingPathComponent("ui-completed"))
 print("PASS formal settings AppKit: slow first load, bounded reopen, responsive event loop, global and per-game save actions, late close fence (no Wine)")

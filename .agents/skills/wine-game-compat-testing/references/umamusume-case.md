@@ -1,25 +1,49 @@
-# 參考案例：小萌繁中賽馬娘登入白底
+# Reference case: white login screen in Umamusume (Traditional Chinese release)
 
-2026-10-30 本機受控測試：M4、macOS 27.2、Cyder012、遊戲 2.18.6-10300、DXMT 0.80。不是原回報者 M3 Pro／macOS 27.0 的直接驗證。
+Controlled local test on 2026-10-30: M4, macOS 27.2, Cyder012, game
+2.18.6-10300, DXMT 0.80. This is not a direct check of the original
+reporter's M3 Pro / macOS 27.0.
 
-- 相同遊戲、bottle、DXMT；兩組各用新 registry。原始環境 logo／UI 可見、背景全白；使用 Cyder 的媒體 helper 後影片持續播放。
-- 白底遊戲 PID 紀錄：找不到 H.264 parser／decoder factory，`Failed to create winegstreamer transform`。
-- 修正後同一解碼流程建立 `h264parse → vtdec_hw`，實際輸出協商 I420、1920×1088、24 fps；先前的 1920×1080 transform 是 Wine 支援探測。
-- 離線四組：預設與只指定 scanner 均找不到元件；只指定 plugins 找到但 external scanner 失敗回退；兩者指定可找到且無回退警告。
-- 另一 child 的 H.264 encoder 探測仍可失敗，不能當成登入影片解碼失敗。full-video 未含 libav 時，`avdec_h264` 不存在也不阻止 `vtdec_hw` 播放。
+- Same game, bottle and DXMT; each group used a new registry. In the original
+  environment the logo and UI were visible and the background was all white;
+  with Cyder's media helper the video kept playing.
+- The white-screen game PID's log: no H.264 parser / decoder factory found,
+  `Failed to create winegstreamer transform`.
+- After the fix the same decode path built `h264parse → vtdec_hw`, and the
+  actual output negotiated I420, 1920×1088, 24 fps; the earlier 1920×1080
+  transform was Wine's capability probe.
+- Four offline groups: default and scanner-only found no components;
+  plugins-only found them but the external scanner failed and fell back; both
+  set found them with no fallback warning.
+- Another child's H.264 encoder probe can still fail; it is not a failure to
+  decode the login video. When full-video has no libav, a missing
+  `avdec_h264` does not stop `vtdec_hw` from playing.
 
-根因是 bundled GStreamer 的編譯預設搜尋位置仍指向建置機；修正 dylib 依賴並不會修正 plugins／scanner 的預設字串。Cyder 在程序環境選擇實際 engine root 下的：
+Root cause: the bundled GStreamer's compiled-in search locations still pointed
+at the build machine; fixing dylib dependencies does not fix the plugins /
+scanner default strings. Cyder sets, in the process environment, paths under
+the actual engine root:
 
-- `GST_PLUGIN_PATH_1_0`、`GST_PLUGIN_SYSTEM_PATH_1_0`：`lib/wine/gstreamer-1.0`
-- `GST_PLUGIN_SCANNER`：`libexec/gstreamer-1.0/gst-plugin-scanner`
-- `GST_REGISTRY_1_0`：可寫且依 engine identity 隔離的 cache
+- `GST_PLUGIN_PATH_1_0`, `GST_PLUGIN_SYSTEM_PATH_1_0`: `lib/wine/gstreamer-1.0`
+- `GST_PLUGIN_SCANNER`: `libexec/gstreamer-1.0/gst-plugin-scanner`
+- `GST_REGISTRY_1_0`: a writable cache kept separate per engine identity
 
-這是該次 engine layout，其他 engine 必須實際探索；先用現有 `cyder_apply_media_launch_environment`，不要無條件覆寫使用者 GST 設定。DXMT 和 GPTK 的先前對照均因媒體環境修正而恢復影片，不能單靠換後端歸因。主要遊戲 3D 與 UI 可正常顯示。
+That was this engine's layout; other engines must be explored for real. Use
+the existing `cyder_apply_media_launch_environment` first, and do not
+overwrite the user's GST settings unconditionally. The earlier DXMT and GPTK
+comparisons both got video back because of the media environment fix, so the
+result cannot be attributed to switching backends. The game's main 3D and UI
+displayed normally.
 
-歷史來源（需要現況時重新讀取）：
+Historical sources (read again when you need the current state):
 
-- [Issue #11](https://github.com/dspp779/CyderBits/issues/11)：原回報與後續重測。
-- [PR #13](https://github.com/dspp779/CyderBits/pull/13)：已合併 app 層修正與離線測試。
-- [DXMT v0.73](https://github.com/3Shain/dxmt/releases/tag/v0.73)：已列登入影片上游修復，但不能推論涵蓋所有地區版、媒體探索或後續版本條件。
+- [Issue #11](https://github.com/dspp779/CyderBits/issues/11): original report
+  and later retests.
+- [PR #13](https://github.com/dspp779/CyderBits/pull/13): merged app-layer fix
+  and offline tests.
+- [DXMT v0.73](https://github.com/3Shain/dxmt/releases/tag/v0.73): lists an
+  upstream fix for the login video, but it cannot be assumed to cover every
+  regional release, media discovery or later versions.
 
-不要把此案例的結論、PID、安裝路徑或螢幕點位套用到未驗證遊戲。
+Do not apply this case's conclusions, PIDs, install paths or screen positions
+to games that have not been verified.

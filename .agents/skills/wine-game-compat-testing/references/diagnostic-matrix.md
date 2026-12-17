@@ -1,42 +1,87 @@
-# 相容性對照與紀錄
+# Compatibility comparisons and records
 
-## 最小紀錄
+## Minimum record
 
-每次 run 記錄：run ID、時間、遊戲／launcher／engine／backend 版本、OS／晶片、prefix 的本機代稱、資料下載是否完成、設定差異、launcher 與遊戲 PID、重現步驟、畫面與媒體紀錄的對應。先從已存在的紀錄找證據，再加必要診斷。
+For each run record: run ID, time, game / launcher / engine / backend
+versions, OS and chip, a local nickname for the prefix, whether game data
+finished downloading, settings differences, launcher and game PIDs,
+reproduction steps, and which screenshots and media logs belong together. Look
+for evidence in logs that already exist before adding diagnostics.
 
-把原始紀錄保存在私有、gitignored 位置。不要整份輸出 `env`、`ps eww`、廣泛程序參數或網路請求；公開只貼經篩選的媒體／圖形行。PID 與時間用來避免把其他 child 的 codec 探測誤認為遊戲播放錯誤。
+Keep raw logs in a private, gitignored location. Do not dump whole `env`,
+`ps eww`, broad process arguments or network requests; publish only filtered
+media and graphics lines. Use PIDs and times so that a codec probe from
+another child process is not mistaken for a playback error in the game.
 
-## 後端對照
+## Backend comparison
 
-1. 同一場景，同一 engine／媒體設定，先重現原始後端。
-2. 確認 Cyder 此版本實際提供的 DXMT、WineD3D、DXVK 或 D3DMetal。只測適用的後端；GPTK 已安裝不表示本次遊戲確實使用它。
-3. 正常退出遊戲與 launcher，透過 Cyder 對應啟動流程切換，重新記錄 PID。
-4. 在遊戲 PID 上以模組／loader log 驗證實際 DLL 和 native 元件，例如定向 `lsof -p <pid> -Fn`；只載入 `libd3dshared` 不足以認定是 D3DMetal。
-5. 報告結果及限制。媒體設定同時改變時，不能將效果單獨歸因於後端；不同場景、上限或其他同時運行遊戲不能作有效 FPS 比較。
+1. Same scene, same engine and media settings: reproduce on the original
+   backend first.
+2. Confirm which of DXMT, WineD3D, DXVK or D3DMetal this Cyder version
+   actually provides. Test only the backends that apply; GPTK being installed
+   does not mean this game run used it.
+3. Quit the game and launcher normally, switch through Cyder's matching launch
+   flow, and record the PIDs again.
+4. Verify the DLLs and native components actually loaded in the game PID from
+   module or loader logs, for example a targeted `lsof -p <pid> -Fn`; loading
+   only `libd3dshared` is not enough to call it D3DMetal.
+5. Report the result and its limits. If media settings changed at the same
+   time, the effect cannot be attributed to the backend alone; different
+   scenes, FPS caps or other games running at the same time make FPS
+   comparisons invalid.
 
-## 白底／影片缺失
+## White screen / missing video
 
-| 階段 | 有用的證據 | 不能單憑它認定 |
+| Stage | Useful evidence | Does not by itself prove |
 |---|---|---|
-| 插件探索 | factory 不存在、loader 搜尋錯路徑 | 需要下載新 codec |
-| transform 建立 | H.264 輸入與 raw 輸出、建立成功／失敗 | 全部資產都是同一 codec |
-| 解碼輸出 | 實際解碼器、協商 caps、輸出 sample | D3D11 一定正確呈現 |
-| 呈現 | 同一場景持續變化的影片影格 | 所有遊戲模式已相容 |
+| Plugin discovery | Factory missing, loader searching the wrong path | A new codec must be downloaded |
+| Transform creation | H.264 input and raw output, creation success / failure | Every asset uses the same codec |
+| Decoder output | Actual decoder, negotiated caps, output samples | D3D11 presents it correctly |
+| Presentation | Video frames changing continuously in the same scene | Every game mode is compatible |
 
-依序檢查：
+Check in this order:
 
-- 資料是否已下載、modal 是否刻意遮暗背景、資產／影片是否尚在載入。選定可重現畫面，不把下載中的暫態當固定白底。
-- 若使用 Wine GStreamer，區分 bundled library、plugins、scanner、registry。插件本身存在仍可能因編譯預設指向建置機而找不到。
-- 用新且獨立 registry 做對照，避免掃描快取干擾；不要清除使用者全域快取。必要時比較「預設／只指定 plugins／只指定 scanner／兩者指定」。每組用相同 library 與各自新 registry。
-- 優先使用已有 app helper 套用媒體環境，確保測的是實際實作。記錄外部 GST overrides，避免無意混用架構／版本。
-- 短期可用程序限定 `GST_DEBUG=2,WINE:4` 收集 factory、caps、transform。先確認此 Wine build 的 debug category；GStreamer `WINE` 與 Wine `WINEDEBUG` channel 不是同一機制，`trace+winegstreamer` 不一定能取得需要的 PE 紀錄。
-- 能力 probe 的固定尺寸不是實際影片尺寸；H.264 encoder 錯誤不是 decoder 錯誤；`avdec_h264` 缺少不代表沒有其他可用 H.264 decoder。
-- factory／解碼成功但仍空白，才繼續調查影片材質、色彩轉換與 D3D11 呈現。Unity 遊戲可能走第三方 CRI／Media Foundation，不能只靠 Unity 版本或副檔名認定 VideoPlayer／codec。
+- Whether data finished downloading, whether a modal dims the background on
+  purpose, whether assets or video are still loading. Pick a screen that
+  reproduces; do not treat a transient state during download as a fixed white
+  screen.
+- With Wine's GStreamer, tell apart the bundled library, plugins, scanner and
+  registry. A plugin can exist and still not be found because its compiled-in
+  default points at the build machine.
+- Compare with a new, separate registry so scan caches do not interfere; do
+  not clear the user's global cache. When needed, compare "default / plugins
+  only / scanner only / both set", each with the same library and its own new
+  registry.
+- Prefer the app's existing helper to apply the media environment, so you test
+  the real implementation. Record any external GST overrides so architectures
+  or versions are not mixed by accident.
+- For a short time, `GST_DEBUG=2,WINE:4` scoped to the process collects
+  factories, caps and transforms. Check this Wine build's debug categories
+  first: the GStreamer `WINE` category and Wine's `WINEDEBUG` channels are
+  different mechanisms, and `trace+winegstreamer` may not give the PE-side
+  logs you need.
+- The fixed size of a capability probe is not the real video size; an H.264
+  encoder error is not a decoder error; a missing `avdec_h264` does not mean
+  no other H.264 decoder is available.
+- Only when factories and decoding succeed but the screen is still blank,
+  move on to video textures, color conversion and D3D11 presentation. Unity
+  games may use third-party CRI or Media Foundation; do not infer VideoPlayer
+  or the codec from the Unity version or file extensions alone.
 
-若完整路徑修正仍無輸出，不反覆亂加 DLL override。保留同一 batch 的可用證據，指出下一個可區分假說的測試；停止無法控制的比較。
+If the full path fix still gives no output, do not keep adding DLL overrides
+at random. Keep the usable evidence from the same batch, name the next test
+that would separate the hypotheses, and stop comparisons you cannot control.
 
-## 修正與回報
+## Fixes and reports
 
-以程序限定修正、遊戲專屬設定或 app 啟動契約優先；確認啟動器子程序繼承，處理搬移、中文／空白路徑、舊 engine、不完整 runtime、使用者明確 override，以及切換引擎時殘留值。對有共用影響的啟動層變更增加相應離線測試，stub 繼承測試不等於實機解碼驗證。
+Prefer fixes scoped to the process, game-specific settings, or the app's
+launch contract. Confirm launcher child processes inherit them, and handle
+relocation, Chinese or space-containing paths, old engines, incomplete
+runtimes, explicit user overrides, and values left over after switching
+engines. Add matching offline tests for launch-layer changes with shared
+effects; a stubbed inheritance test is not a real decoding check.
 
-報告清楚分開：本機已驗證／原回報機器待重測／未測模式。PR 合併不等於已發佈，也不等於 issue 自動可關；公開留言與 issue 操作需使用者授權。
+Reports separate clearly: verified on this Mac / to be retested on the
+original reporter's machine / modes not tested. A merged PR is not a release,
+and does not mean the issue can be closed automatically; public comments and
+issue actions need the user's approval.
