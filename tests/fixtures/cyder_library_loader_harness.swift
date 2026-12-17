@@ -340,16 +340,20 @@ pump { !fileLoader.isBusy }
 content.layoutSubtreeIfNeeded()
 precondition(tileIcon(1).shadow != nil && tileIcon(1).layer?.animation(forKey: "cyder.reveal-shadow") == nil,
              "a reload replayed the selection glow")
-// Launching bounces the launched tile's icon; Reduce Motion keeps it still.
+// Launching bounces the bottom bar's icon, not the tile's (the progress window
+// covers the tile at once); Reduce Motion keeps it still.
+let barIcon = views(fileController.window!.contentView!).first { $0.identifier?.rawValue == "library-selection-icon" }!
+barIcon.layer?.removeAllAnimations()  // earlier launches in this harness bounced it
 var launches = 0
 let previousLaunch = fileController.onLaunch
 fileController.onLaunch = { _, _ in launches += 1 }
 CyderDesign.Motion.reduceMotionOverride = true
 launchButton.performClick(nil)
-precondition(launches == 1 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") == nil, "reduced launch bounced")
+precondition(launches == 1 && barIcon.layer?.animation(forKey: "cyder.bounce") == nil, "reduced launch bounced")
 CyderDesign.Motion.reduceMotionOverride = false
 launchButton.performClick(nil)
-precondition(launches == 2 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") != nil, "launch did not bounce the icon")
+precondition(launches == 2 && barIcon.layer?.animation(forKey: "cyder.bounce") != nil, "launch did not bounce the bar icon")
+precondition(tileIcon(1).layer?.animation(forKey: "cyder.bounce") == nil, "launch bounced the tile hidden under the progress window")
 fileController.onLaunch = previousLaunch
 CyderDesign.Motion.reduceMotionOverride = nil
 liveTile(0).onClick?()
