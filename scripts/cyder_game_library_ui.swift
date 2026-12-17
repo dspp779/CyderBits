@@ -978,7 +978,9 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         }
         let layout = CyderGameOptionsLayout.self
 
-        launchButton.title = "以目前選項測試"
+        // The leading space keeps the play icon off the first character.
+        launchButton.title = " 以目前選項測試"
+        launchButton.setAccessibilityLabel("以目前選項測試")
         launchButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
         launchButton.imagePosition = .imageLeading
