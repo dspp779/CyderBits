@@ -1,12 +1,12 @@
 import Cocoa
 import Foundation
 
-private struct CyderWinetricksComponent {
+struct CyderWinetricksComponent {
     let title: String
     let verb: String
 }
 
-private let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent])] = [
+let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent])] = [
     ("Legacy multimedia", [
         CyderWinetricksComponent(title: "Windows Media Player 9", verb: "wmp9"),
         CyderWinetricksComponent(title: "Quartz DirectShow", verb: "quartz"),
@@ -14,6 +14,56 @@ private let cyderWinetricksComponentGroups: [(String, [CyderWinetricksComponent]
         CyderWinetricksComponent(title: "Visual Basic 6 Runtime", verb: "vb6run"),
     ]),
 ]
+
+/// The Winetricks picker's checkbox list: as tall as its rows up to
+/// `maxHeight`, then scrolling, with the first group at the top. A fixed-height
+/// scroll view leaves a gap above a short list, because an unflipped document
+/// view sits at the bottom of the clip view.
+func cyderWinetricksPickerList(
+    _ groups: [(String, [CyderWinetricksComponent])],
+    width: CGFloat = 430, maxHeight: CGFloat = 310
+) -> (view: NSScrollView, checkboxes: [(NSButton, String)]) {
+    let stack = NSStackView()
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 8
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    var checkboxes: [(NSButton, String)] = []
+    for (index, (groupTitle, components)) in groups.enumerated() {
+        if index > 0 {
+            let spacer = NSView()
+            spacer.translatesAutoresizingMaskIntoConstraints = false
+            spacer.heightAnchor.constraint(equalToConstant: 4).isActive = true
+            stack.addArrangedSubview(spacer)
+        }
+        let group = NSTextField(labelWithString: groupTitle)
+        group.font = CyderDesign.Font.captionEmphasis
+        group.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(group)
+        for component in components {
+            let checkbox = NSButton(checkboxWithTitle: component.title, target: nil, action: nil)
+            checkbox.font = CyderDesign.Font.body
+            stack.addArrangedSubview(checkbox)
+            checkboxes.append((checkbox, component.verb))
+        }
+    }
+    let listWidth = width - 30
+    stack.widthAnchor.constraint(equalToConstant: listWidth).isActive = true
+    // Room below the last checkbox for its focus ring.
+    let height = ceil(stack.fittingSize.height) + 4
+
+    let document = CyderSettingsFlippedView(frame: NSRect(x: 0, y: 0, width: listWidth, height: height))
+    document.addSubview(stack)
+    stack.topAnchor.constraint(equalTo: document.topAnchor).isActive = true
+    stack.leadingAnchor.constraint(equalTo: document.leadingAnchor).isActive = true
+
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: min(height, maxHeight)))
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    scroll.documentView = document
+    return (scroll, checkboxes)
+}
 
 /// Loaded with settings on the same bounded background owner, never by menu
 /// validation or AppKit control construction.
@@ -718,35 +768,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         alert.informativeText = "元件會安裝到 Cyder 的 shared prefix。VC++ Redistributable 與 .NET Desktop Runtime 請下載官方 Windows installer，再直接用 Cyder 開啟；此處保留需要 Wine 專用處理的元件。安裝前請先關閉所有遊戲。"
         alert.alertStyle = .informational
 
-        let stack = NSStackView()
-        stack.orientation = .vertical
-        stack.alignment = .leading
-        stack.spacing = 8
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        var checkboxes: [(NSButton, String)] = []
-        for (groupTitle, components) in cyderWinetricksComponentGroups {
-            let group = NSTextField(labelWithString: groupTitle)
-            group.font = CyderDesign.Font.captionEmphasis
-            group.textColor = .secondaryLabelColor
-            stack.addArrangedSubview(group)
-            for component in components {
-                let checkbox = NSButton(checkboxWithTitle: component.title, target: nil, action: nil)
-                checkbox.font = CyderDesign.Font.body
-                stack.addArrangedSubview(checkbox)
-                checkboxes.append((checkbox, component.verb))
-            }
-            let spacer = NSView()
-            spacer.translatesAutoresizingMaskIntoConstraints = false
-            spacer.heightAnchor.constraint(equalToConstant: 4).isActive = true
-            stack.addArrangedSubview(spacer)
-        }
-
-        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 430, height: 310))
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.documentView = stack
-        stack.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        let (scroll, checkboxes) = cyderWinetricksPickerList(cyderWinetricksComponentGroups)
         alert.accessoryView = scroll
         alert.addButton(withTitle: "安裝")
         alert.addButton(withTitle: "取消")
