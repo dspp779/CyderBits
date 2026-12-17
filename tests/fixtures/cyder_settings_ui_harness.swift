@@ -16,7 +16,6 @@ func views(_ root: NSView) -> [NSView] {
         guard seen.insert(ObjectIdentifier(view)).inserted else { return }
         result.append(view)
         view.subviews.forEach(visit)
-        if let tabs = view as? NSTabView { tabs.tabViewItems.compactMap { $0.view }.forEach(visit) }
     }
     visit(root); return result
 }
@@ -25,8 +24,9 @@ func renderScrollingUI(_ window: NSWindow, name: String, tab: String? = nil) thr
           let content = window.contentView else { return }
     if let tab, let preferences = window.windowController as? CyderSettingsWindowController {
         preferences.selectPage(tab)
-    } else if let tab, let tabs = views(content).compactMap({ $0 as? NSTabView }).first,
-       let item = tabs.tabViewItems.first(where: { $0.label == tab }) { tabs.selectTabViewItem(item) }
+    } else if let tab, let options = window.windowController as? CyderGameSettingsWindowController {
+        options.selectPage(tab)
+    }
     content.layoutSubtreeIfNeeded()
     if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
         content.cacheDisplay(in: content.bounds, to: bitmap)
@@ -165,6 +165,50 @@ let gameScrolling = gameControls.first { $0.identifier?.rawValue == "game-settin
 check(gameScrolling.itemTitles == CyderScrolling.gameTitles)
 pump { saveButton.isEnabled && gameRetina.isEnabled }
 check(gameControls.contains { ($0 as? NSTextField)?.stringValue.contains("同一 prefix 內同名 EXE") == true })
+// Header and page switcher: pages stay in the view tree, one is shown;
+// 字體 is a page only while 自訂字體 is on, and the selection survives.
+let gameWindow = options.window!, gameFrame = gameWindow.contentView!.superview!
+func gamePage(_ title: String) -> NSView { gameControls.first { $0.identifier?.rawValue == "game-settings-page-\(title)" }! }
+let pageSwitch = gameControls.first { $0.identifier?.rawValue == "game-settings-pages" } as! NSSegmentedControl
+let customFonts = gameControls.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "自訂字體" }!
+let removeLink = gameControls.first { $0.identifier?.rawValue == "game-settings-remove-profile" } as! NSButton
+check(customFonts.state == .off && pageSwitch.segmentCount == 2, "字體 page shown without custom fonts")
+check(["一般", "顯示", "字體"].filter { !gamePage($0).isHidden } == ["一般"], "options: more than one page visible")
+for view in [pageSwitch, removeLink] as [NSView] {
+    let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+    check(gameFrame.hitTest(point)?.isDescendant(of: view) == true, "title bar covers \(view.identifier?.rawValue ?? "")")
+}
+check(!removeLink.isHidden && removeLink.isEnabled, "independent game lacks the remove link")
+check(gameControls.contains { ($0 as? NSTextField)?.stringValue == "獨立設定" && !$0.isHidden })
+customFonts.state = .on; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(pageSwitch.segmentCount == 3 && pageSwitch.label(forSegment: 2) == "字體")
+pageSwitch.selectedSegment = 2; _ = pageSwitch.sendAction(pageSwitch.action!, to: pageSwitch.target)
+check(options.selectedPageTitle == "字體" && !gamePage("字體").isHidden && gamePage("一般").isHidden)
+customFonts.state = .off; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(pageSwitch.segmentCount == 2 && options.selectedPageTitle == "一般" && gamePage("字體").isHidden,
+      "turning custom fonts off left the fonts page selected")
+pageSwitch.selectedSegment = 1; _ = pageSwitch.sendAction(pageSwitch.action!, to: pageSwitch.target)
+check(options.selectedPageTitle == "顯示")
+customFonts.state = .on; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+check(options.selectedPageTitle == "顯示", "showing the fonts page moved the selection")
+customFonts.state = .off; _ = customFonts.sendAction(customFonts.action!, to: customFonts.target)
+options.selectPage("一般")
+let testButton = gameControls.first { $0.identifier?.rawValue == "game-settings-test" } as! NSButton
+check(testButton.toolTip?.contains("last-launch.log") == true, "launch hint lost")
+// A game in the shared environment: no badge, no remove link; a missing
+// EXE says why testing is off.
+let goneGame = CyderGameRecord(id: "profile-cccccccccccccccccccccccc", executablePath: root.appendingPathComponent("gone.exe").path)
+let sharedOptions = CyderGameSettingsWindowController(game: goneGame, independent: false, settingsAccess: gameAccess)
+sharedOptions.showWindow(nil)
+let sharedViews = views(sharedOptions.window!.contentView!)
+let sharedTest = sharedViews.first { $0.identifier?.rawValue == "game-settings-test" } as! NSButton
+pump { sharedViews.contains { ($0 as? NSTextField)?.stringValue.contains("找不到遊戲執行檔") == true } }
+check(!sharedTest.isEnabled)
+check((sharedViews.first { $0.identifier?.rawValue == "game-settings-remove-profile" } as! NSButton).isHidden)
+check(!sharedViews.contains { ($0 as? NSTextField)?.stringValue == "獨立設定" && !($0.superview?.isHidden ?? true) },
+      "shared game shows the independent badge")
+check(sharedViews.contains { ($0 as? NSTextField)?.stringValue == "使用共用的 Windows 環境" })
+sharedOptions.close()
 try renderScrollingUI(options.window!, name: "game-scrolling")
 try renderScrollingUI(options.window!, name: "game-display", tab: "顯示")
 var savedEvents = 0

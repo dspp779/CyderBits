@@ -571,6 +571,39 @@ private final class CyderPlaceholderTextView: NSTextView {
 /// DirectDraw actions save immediately; the other display controls use Apply.
 /// The cnc-ddraw switch enables or disables the wrapper; its options stay
 /// disabled until cnc-ddraw is confirmed on.
+/// Sizes for the game options window (same row and group style as the
+/// preferences pages, without the sidebar).
+enum CyderGameOptionsLayout {
+    static let windowSize = NSSize(width: 640, height: 560)
+    static let headerHeight: CGFloat = 96
+    static let pageInset: CGFloat = 20
+    static var groupWidth: CGFloat { windowSize.width - pageInset * 2 }
+}
+
+/// A small tinted capsule, e.g. 獨立設定 in the options header.
+final class CyderGameOptionsBadgeView: NSView {
+    private let label: NSTextField
+    init(title: String) {
+        label = NSTextField(labelWithString: title)
+        super.init(frame: .zero)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .systemBlue
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -7),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+        ])
+    }
+    required init?(coder: NSCoder) { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.systemBlue.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+}
+
 private final class CyderDirectDrawOptions: NSObject {
     let detail = NSTextField(wrappingLabelWithString: "正在檢查 DirectDraw…")
     let toggle = NSSwitch()
@@ -628,36 +661,20 @@ private final class CyderDirectDrawOptions: NSObject {
             control.target = self
             control.action = #selector(settingsChanged)
         }
-        detail.font = .systemFont(ofSize: 12)
+        detail.font = .systemFont(ofSize: 11)
         detail.textColor = .secondaryLabelColor
-        explanation.font = .systemFont(ofSize: 12)
+        explanation.font = .systemFont(ofSize: 11)
         explanation.textColor = .secondaryLabelColor
         for label in [detail, explanation] {
-            label.widthAnchor.constraint(lessThanOrEqualToConstant: 465).isActive = true
             label.isSelectable = true
         }
+        for button in [repair, refresh] { button.controlSize = .small; button.font = .systemFont(ofSize: 11) }
         repair.isHidden = true
         setControlsEnabled(false)
     }
 
-    /// Same column layout as the other game option rows.
-    private func optionRow(_ title: String, _ control: NSView) -> NSView {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12)
-        label.widthAnchor.constraint(equalToConstant: 112).isActive = true
-        let row = NSStackView(views: [label, control])
-        row.alignment = .centerY
-        row.spacing = 10
-        return row
-    }
-
-    var rows: [NSView] {
-        let bar = NSStackView(views: [repair, refresh])
-        bar.spacing = 8
-        return [optionRow("cnc-ddraw", toggle), detail,
-                optionRow("縮放方式", filter), optionRow("畫面更新上限", frameRate),
-                explanation, bar]
-    }
+    /// The views the options window lays out in its DirectDraw group.
+    var controls: [NSView] { [toggle, detail, filter, frameRate, explanation, repair, refresh] }
 
     /// cnc-ddraw (or a legacy DLL install) is active for this game.
     private var active: Bool { mode == "on" || (mode == "legacy" && ["on", "outdated"].contains(legacyMode)) }
@@ -822,8 +839,13 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
     private var independent: Bool
 
     private let launchButton = NSButton()
-    private let launchHint = NSTextField(labelWithString: "使用目前選項啟動；測試會寫入 Logs/last-launch.log")
+    /// Footer status: reading, saving, busy and failure messages. Empty when
+    /// there is nothing to report; the launch hint is the button's tooltip.
+    private let launchHint = NSTextField(wrappingLabelWithString: "")
+    private static let launchTooltip = "使用目前選項啟動；測試會寫入 Logs/last-launch.log"
     private let removeProfileButton = NSButton()
+    private let profileBadge = CyderGameOptionsBadgeView(title: "獨立設定")
+    private let profileSummary = NSTextField(labelWithString: "")
     private let customizeFonts = NSSwitch()
     private let retina = NSSwitch()
     private let graphicsBackend = NSPopUpButton()
@@ -833,8 +855,12 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
     private let scrolling = NSPopUpButton()
     private let environment = CyderPlaceholderTextView()
     private let arguments = CyderPlaceholderTextView()
-    private let tabs = NSTabView()
-    private var fontsTab: NSTabViewItem?
+    /// Page switcher (一般／顯示, plus 字體 while 自訂字體 is on). Pages stay
+    /// in the view tree, hidden when not shown, so lookups and the enabled
+    /// state reach every control.
+    private let pageSwitcher = NSSegmentedControl()
+    private var pages: [(title: String, view: NSView)] = []
+    private(set) var selectedPageTitle = "一般"
     private var settingViews: [NSView] = []
     private let cancelButton = NSButton()
     private let confirmButton = NSButton()
@@ -844,12 +870,14 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         self.independent = independent
         self.settingsAccess = settingsAccess
         let window = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 560, height: 420),
+            contentRect: NSRect(origin: .zero, size: CyderGameOptionsLayout.windowSize),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
         super.init(window: window)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isFloatingPanel = true
         window.becomesKeyOnlyIfNeeded = false
         window.hidesOnDeactivate = false
@@ -859,12 +887,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         let appearanceRoot = CyderAppearanceView(frame: window.contentView?.bounds ?? .zero)
         appearanceRoot.autoresizingMask = [.width, .height]
         window.contentView = appearanceRoot
-        addCyderTitlebarBrand(
-            to: window,
-            title: "\(game.displayName) 的選項",
-            image: CyderGameIconStore.shared.logo(for: game),
-            hideImageWhenMissing: true
-        )
+        window.title = "\(game.displayName) 的選項"
         buildUI()
         prepareForDisplay()
     }
@@ -902,7 +925,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
                 self.settingsInFlight = false; self.settingsReady = true
                 self.settingsValue = result.0; self.presentation = result.1
                 self.applyLoadedSettings(executableExists: result.2)
-                self.launchHint.stringValue = "使用目前選項啟動；測試會寫入 Logs/last-launch.log"
+                self.launchHint.stringValue = result.2 ? "" : "找不到遊戲執行檔；只能套用選項，無法測試。"
             case .unconfirmed: self.launchHint.stringValue = "讀取尚未確認；可關閉視窗，稍後再開啟。"
             case .busy:
                 self.settingsInFlight = false
@@ -941,8 +964,8 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
 
         confirmButton.isEnabled = true
         launchButton.isEnabled = executableExists
-        removeProfileButton.isHidden = !self.independent
         removeProfileButton.isEnabled = self.independent
+        refreshProfileHeader()
         setControlsEnabled(executableExists)
     }
 
@@ -953,15 +976,32 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         if let appearanceRoot = content as? CyderAppearanceView {
             appearanceRoot.onAppearanceChanged = { [weak self] in self?.refreshAppearance() }
         }
+        let layout = CyderGameOptionsLayout.self
 
-        launchButton.title = "測試"
+        launchButton.title = "以目前選項測試"
+        launchButton.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 9, weight: .semibold))
+        launchButton.imagePosition = .imageLeading
         launchButton.bezelStyle = .rounded
+        launchButton.toolTip = Self.launchTooltip
         launchButton.target = self
         launchButton.action = #selector(launchGame)
+        launchButton.identifier = NSUserInterfaceItemIdentifier("game-settings-test")
         launchHint.font = .systemFont(ofSize: 11)
         launchHint.textColor = .secondaryLabelColor
-        removeProfileButton.title = "移除獨立設定"
-        removeProfileButton.bezelStyle = .rounded
+        launchHint.alignment = .right
+        launchHint.maximumNumberOfLines = 2
+        launchHint.isSelectable = false
+        launchHint.preferredMaxLayoutWidth = 250
+        launchHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        // A link-style button: the action asks before it deletes anything.
+        removeProfileButton.title = "移除獨立設定…"
+        removeProfileButton.attributedTitle = NSAttributedString(string: "移除獨立設定…", attributes: [
+            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.systemRed,
+        ])
+        removeProfileButton.bezelStyle = .inline
+        removeProfileButton.isBordered = false
+        removeProfileButton.identifier = NSUserInterfaceItemIdentifier("game-settings-remove-profile")
         removeProfileButton.target = self
         removeProfileButton.action = #selector(removeProfile)
         cancelButton.title = "取消"
@@ -995,17 +1035,15 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
             textView.isSelectable = true
             textView.isEditable = true
             textView.drawsBackground = false
-            textView.font = .systemFont(ofSize: 12)
+            textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
             textView.textColor = .labelColor
+            textView.textContainerInset = NSSize(width: 4, height: 6)
         }
         environment.placeholderString = "KEY=value  KEY2=value2"
         arguments.placeholderString = "例如：--fullscreen --width 1920"
         customizeFonts.target = self
         customizeFonts.action = #selector(customizeChanged)
 
-        tabs.translatesAutoresizingMaskIntoConstraints = false
-        tabs.addTabViewItem(makeGeneralTab())
-        tabs.addTabViewItem(makeDisplayTab())
         directDraw.canMutate = { [weak self] in
             guard let self else { return false }
             return self.settingsReady && !self.settingsInFlight
@@ -1022,101 +1060,190 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
             self.removeProfileButton.isEnabled = !busy && self.independent
         }
         directDraw.reload()
-        fontsTab = makeFontsTab()
 
-        let buttonBar = NSStackView(views: [launchButton, launchHint, NSView(), cancelButton, confirmButton])
+        // Header: game icon, title, where its settings live, page switcher.
+        let header = CyderSettingsFillView()
+        header.fill = .windowBackgroundColor
+        header.bottomLine = true
+        header.translatesAutoresizingMaskIntoConstraints = false
+        let icon = NSImageView()
+        icon.image = CyderGameIconStore.shared.logo(for: game)
+            ?? NSWorkspace.shared.icon(forFile: game.executablePath)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        icon.setAccessibilityElement(false)
+        let title = NSTextField(labelWithString: "\(game.displayName) 的選項")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.lineBreakMode = .byTruncatingTail
+        title.toolTip = title.stringValue
+        title.setAccessibilityRole(.staticText)
+        title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        profileSummary.font = .systemFont(ofSize: 11)
+        profileSummary.textColor = .secondaryLabelColor
+        let subtitle = NSStackView(views: [profileBadge, profileSummary, removeProfileButton])
+        subtitle.spacing = 6
+        let titleStack = NSStackView(views: [title, subtitle])
+        titleStack.orientation = .vertical
+        titleStack.alignment = .leading
+        titleStack.spacing = 3
+        titleStack.translatesAutoresizingMaskIntoConstraints = false
+        titleStack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        pageSwitcher.segmentStyle = .rounded
+        pageSwitcher.trackingMode = .selectOne
+        pageSwitcher.identifier = NSUserInterfaceItemIdentifier("game-settings-pages")
+        pageSwitcher.setAccessibilityLabel("選項分頁")
+        pageSwitcher.target = self
+        pageSwitcher.action = #selector(pageSwitcherChanged)
+        pageSwitcher.translatesAutoresizingMaskIntoConstraints = false
+        pageSwitcher.setContentCompressionResistancePriority(.required, for: .horizontal)
+        [icon, titleStack, pageSwitcher].forEach(header.addSubview)
+
+        pages = [("一般", makeGeneralTab()), ("顯示", makeDisplayTab()), ("字體", makeFontsTab())]
+        let pageHost = NSView()
+        pageHost.translatesAutoresizingMaskIntoConstraints = false
+        for page in pages {
+            page.view.identifier = NSUserInterfaceItemIdentifier("game-settings-page-\(page.title)")
+            page.view.translatesAutoresizingMaskIntoConstraints = false
+            pageHost.addSubview(page.view)
+            NSLayoutConstraint.activate([
+                page.view.leadingAnchor.constraint(equalTo: pageHost.leadingAnchor),
+                page.view.trailingAnchor.constraint(equalTo: pageHost.trailingAnchor),
+                page.view.topAnchor.constraint(equalTo: pageHost.topAnchor),
+                page.view.bottomAnchor.constraint(equalTo: pageHost.bottomAnchor),
+            ])
+        }
+
+        let footer = CyderSettingsFillView()
+        footer.fill = .windowBackgroundColor
+        footer.topLine = true
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        let buttonBar = NSStackView(views: [launchButton, launchHint, cancelButton, confirmButton])
         buttonBar.orientation = .horizontal
         buttonBar.alignment = .centerY
         buttonBar.spacing = 8
+        buttonBar.setCustomSpacing(12, after: launchHint)
         buttonBar.translatesAutoresizingMaskIntoConstraints = false
+        launchHint.setContentHuggingPriority(.init(1), for: .horizontal)
         [launchButton, cancelButton, confirmButton].forEach {
-            $0.heightAnchor.constraint(equalToConstant: 26).isActive = true
+            $0.setContentHuggingPriority(.required, for: .horizontal)
+            $0.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
+        confirmButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
+        footer.addSubview(buttonBar)
 
-        content.addSubview(tabs)
-        content.addSubview(buttonBar)
+        [header, pageHost, footer].forEach(content.addSubview)
+        let inset = layout.pageInset
         NSLayoutConstraint.activate([
-            tabs.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
-            tabs.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -18),
-            tabs.topAnchor.constraint(equalTo: content.topAnchor, constant: 38),
-            tabs.bottomAnchor.constraint(equalTo: buttonBar.topAnchor, constant: -10),
-            buttonBar.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 22),
-            buttonBar.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -22),
-            buttonBar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
-            buttonBar.heightAnchor.constraint(equalToConstant: 26),
+            header.topAnchor.constraint(equalTo: content.topAnchor),
+            header.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            header.heightAnchor.constraint(equalToConstant: layout.headerHeight),
+            icon.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: inset),
+            icon.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -12),
+            icon.widthAnchor.constraint(equalToConstant: 44),
+            icon.heightAnchor.constraint(equalToConstant: 44),
+            titleStack.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 12),
+            titleStack.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+            titleStack.trailingAnchor.constraint(lessThanOrEqualTo: pageSwitcher.leadingAnchor, constant: -12),
+            pageSwitcher.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -inset),
+            pageSwitcher.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
+
+            pageHost.topAnchor.constraint(equalTo: header.bottomAnchor),
+            pageHost.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            pageHost.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            pageHost.bottomAnchor.constraint(equalTo: footer.topAnchor),
+
+            footer.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            footer.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            footer.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            footer.heightAnchor.constraint(equalToConstant: 56),
+            buttonBar.leadingAnchor.constraint(equalTo: footer.leadingAnchor, constant: inset),
+            buttonBar.trailingAnchor.constraint(equalTo: footer.trailingAnchor, constant: -inset),
+            buttonBar.centerYAnchor.constraint(equalTo: footer.centerYAnchor),
         ])
+        refreshProfileHeader()
+        refreshOptionalTabs()
         refreshAppearance()
     }
 
-    private func makeGeneralTab() -> NSTabViewItem {
-        let scrollingScope = NSTextField(wrappingLabelWithString: "同一 prefix 內同名 EXE 會共用滾輪設定；變更需重新啟動遊戲。")
-        scrollingScope.font = .systemFont(ofSize: 11)
-        scrollingScope.textColor = .secondaryLabelColor
-        scrollingScope.widthAnchor.constraint(equalToConstant: 460).isActive = true
+    private func makeGeneralTab() -> NSView {
+        let environmentField = fieldRow(
+            "環境變數", multilineInput(environment),
+            note: "以空白或換行分隔多組；值含空白請用引號。",
+            information: "寫 KEY=value。可同行以空白分隔多組，也可換行；換行會當成空白。值含空白請用引號，例如 NAME=\"hello world\"。"
+        )
+        let argumentsField = fieldRow(
+            "啟動選項", multilineInput(arguments),
+            note: "直接接在遊戲執行指令後；含空白的參數可用引號包住。",
+            information: "直接接在遊戲執行指令後；以空白分隔參數，含空白的參數可用引號包住。可換行書寫，換行視同空白。"
+        )
         let rows: [NSView] = [
-            row(
-                "環境變數",
-                multilineInput(environment),
-                information: "寫 KEY=value。可同行以空白分隔多組，也可換行；換行會當成空白。值含空白請用引號，例如 NAME=\"hello world\"。"
-            ),
-            row(
-                "啟動選項",
-                multilineInput(arguments),
-                information: "直接接在遊戲執行指令後；以空白分隔參數，含空白的參數可用引號包住。可換行書寫，換行視同空白。"
-            ),
-            row("自訂字體", customizeFonts, information: "開啟後會出現「字體」分頁；關閉則跟隨偏好設定。"),
-            row("滾輪相容", scrolling, information: "選「跟隨全域設定」使用偏好設定的精準捲動開關；預設關閉，使用傳統捲動。傳統捲動可用於新楓之谷等遊戲；精準捲動保留細緻 delta。不自動套用會在下次啟動前還原 Cyder 保存的原值。同一 prefix 內同名 EXE 會共用設定；不同設定請使用獨立遊戲環境。需重新啟動遊戲生效。"),
-            scrollingScope,
-            removeProfileButton,
+            row("自訂字體", customizeFonts, detail: "開啟後會出現「字體」分頁；關閉則跟隨偏好設定。"),
+            row("滾輪相容", scrolling, detail: "同一 prefix 內同名 EXE 會共用滾輪設定；變更需重新啟動遊戲。",
+                information: "選「跟隨全域設定」使用偏好設定的精準捲動開關；預設關閉，使用傳統捲動。傳統捲動可用於新楓之谷等遊戲；精準捲動保留細緻 delta。不自動套用會在下次啟動前還原 Cyder 保存的原值。同一 prefix 內同名 EXE 會共用設定；不同設定請使用獨立遊戲環境。需重新啟動遊戲生效。"),
         ]
-        settingViews.append(contentsOf: rows)
-        return tab("一般", rows: rows)
+        let sections = [section("啟動", [environmentField, argumentsField]), section("相容性", rows)]
+        settingViews.append(contentsOf: [environmentField, argumentsField] + rows)
+        return page(sections)
     }
 
-    private func makeDisplayTab() -> NSTabViewItem {
+    private func makeDisplayTab() -> NSView {
         let displayRows: [NSView] = [
-            row(
-                "高解析度",
-                retina,
-                information: "開啟時強制 Retina Mode 與 192 DPI；關閉則跟隨偏好設定。"
-            ),
-            row("圖形轉譯", graphicsBackend, information: "選「跟隨全域」會使用 Cyder 偏好設定的圖形後端。"),
+            row("高解析度", retina, detail: "開啟時強制 Retina Mode 與 192 DPI；關閉則跟隨偏好設定。"),
+            row("圖形轉譯", graphicsBackend, detail: "選「跟隨全域」會使用 Cyder 偏好設定的圖形後端。"),
+        ]
+        // DirectDraw: the toggle's row carries the live status; the last row
+        // explains conflicts or failures and holds repair / re-check.
+        let ddraw = directDraw
+        let explanationWidth = CyderSettingsRowView.textWidth(
+            besides: [ddraw.repair.fittingSize.width, ddraw.refresh.fittingSize.width],
+            groupWidth: CyderGameOptionsLayout.groupWidth)
+        ddraw.explanation.preferredMaxLayoutWidth = explanationWidth
+        ddraw.explanation.setContentHuggingPriority(.init(1), for: .horizontal)
+        ddraw.explanation.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let statusRow = CyderSettingsRowView(rowViews: [ddraw.explanation, ddraw.repair, ddraw.refresh])
+        let directDrawRows: [NSView] = [
+            row("cnc-ddraw", ddraw.toggle, detailLabel: ddraw.detail),
+            row("縮放方式", ddraw.filter),
+            row("畫面更新上限", ddraw.frameRate),
+            statusRow,
         ]
         settingViews.append(contentsOf: displayRows)
-        return tab("顯示", rows: displayRows + directDraw.rows)
+        return page([section("畫面", displayRows), section("DirectDraw", directDrawRows)])
     }
 
-    private func makeFontsTab() -> NSTabViewItem {
+    private func makeFontsTab() -> NSView {
         let rows: [NSView] = [
-            row("細明體取代", fontMingLiu, information: "細明體組取代目標；選細明體表示不強制取代，需系統已安裝 MingLiU。"),
-            row("宋體取代", fontSongti, information: "宋體組取代目標；選宋體時仍會寫入 Songti TC 以確保可讀性。"),
-            row("字體平滑", smoothing, information: "控制 Windows 字體平滑方式。"),
+            row("細明體取代", fontMingLiu, detail: "選細明體表示不強制取代，需系統已安裝 MingLiU。"),
+            row("宋體取代", fontSongti, detail: "選宋體時仍會寫入 Songti TC 以確保可讀性。"),
+            row("字體平滑", smoothing, detail: "控制 Windows 字體平滑方式。"),
         ]
         settingViews.append(contentsOf: rows)
-        return tab("字體", rows: rows)
+        return page([section("字體", rows)])
     }
 
-    private func tab(_ title: String, rows: [NSView]) -> NSTabViewItem {
-        let item = NSTabViewItem(identifier: title)
-        item.label = title
-        let stack = NSStackView(views: rows)
+    private func page(_ sections: [NSView]) -> NSView {
+        let stack = NSStackView(views: sections)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 12
+        stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let container = NSView()
+        stack.fillWidth()
+        let container = CyderSettingsFlippedView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
+        let inset = CyderGameOptionsLayout.pageInset
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -16),
         ])
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
+        scroll.drawsBackground = true
+        scroll.backgroundColor = CyderSettingsLayout.pageFill
         scroll.documentView = container
         NSLayoutConstraint.activate([
             container.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
@@ -1124,25 +1251,119 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
             container.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             container.heightAnchor.constraint(greaterThanOrEqualTo: scroll.contentView.heightAnchor),
         ])
-        item.view = scroll
-        return item
+        return scroll
     }
 
+    private func section(_ title: String, _ rows: [NSView]) -> NSView {
+        let heading = NSTextField(labelWithString: title)
+        heading.font = .systemFont(ofSize: 11, weight: .semibold)
+        heading.textColor = .secondaryLabelColor
+        let headingRow = NSStackView(views: [heading])
+        headingRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        let stack = NSStackView(views: [headingRow, CyderSettingsGroupView(rows: rows)])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.fillWidth()
+        return stack
+    }
+
+    private func row(_ title: String, _ control: NSView, detail: String? = nil, information: String? = nil) -> NSView {
+        row(title, control, detailLabel: detail.map(note), information: information)
+    }
+
+    /// A row with a title (an optional "?" with the full explanation, and an
+    /// optional line under it) and a control on the trailing edge.
+    private func row(_ title: String, _ control: NSView, detailLabel: NSTextField?, information: String? = nil) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13)
+        control.setAccessibilityLabel(title)
+        control.setContentHuggingPriority(.required, for: .horizontal)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let titleLine = NSStackView(views: [label] + (information.map { [CyderInformationButton(explanation: $0)] } ?? []))
+        titleLine.spacing = 6
+        let text = NSStackView(views: [titleLine] + (detailLabel.map { [$0] } ?? []))
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let row = CyderSettingsRowView(rowViews: [text, control])
+        detailLabel?.preferredMaxLayoutWidth = CyderSettingsRowView.textWidth(
+            besides: [control.fittingSize.width], groupWidth: CyderGameOptionsLayout.groupWidth)
+        return row
+    }
+
+    /// A text field row: title (with "?"), a full-width input, a short note.
+    private func fieldRow(_ title: String, _ input: NSView, note text: String, information: String) -> NSView {
+        let label = NSTextField(labelWithString: title)
+        label.font = .systemFont(ofSize: 13)
+        let titleLine = NSStackView(views: [label, CyderInformationButton(explanation: information)])
+        titleLine.spacing = 6
+        let noteLabel = note(text)
+        noteLabel.preferredMaxLayoutWidth = CyderSettingsRowView.textWidth(besides: [], groupWidth: CyderGameOptionsLayout.groupWidth)
+        let stack = NSStackView(views: [titleLine, input, noteLabel])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: CyderSettingsLayout.rowInset, bottom: 10, right: CyderSettingsLayout.rowInset)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        input.translatesAutoresizingMaskIntoConstraints = false
+        input.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: CyderSettingsLayout.rowInset).isActive = true
+        input.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: -CyderSettingsLayout.rowInset).isActive = true
+        (input as? NSScrollView)?.documentView?.setAccessibilityLabel(title)
+        return stack
+    }
+
+    private func note(_ text: String) -> NSTextField {
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = false
+        return label
+    }
+
+    /// The header line under the title: an independent profile shows a badge
+    /// and the remove link; a shared one only says where its settings live.
+    private func refreshProfileHeader() {
+        profileBadge.isHidden = !independent
+        removeProfileButton.isHidden = !independent
+        profileSummary.stringValue = independent ? "專屬的 Windows 環境 ·" : "使用共用的 Windows 環境"
+    }
+
+    func selectPage(_ title: String) {
+        guard pages.contains(where: { $0.title == title }) else { return }
+        selectedPageTitle = title
+        for page in pages { page.view.isHidden = page.title != title }
+        let labels = visiblePageTitles
+        if let index = labels.firstIndex(of: title) { pageSwitcher.selectedSegment = index }
+        if let scroll = pages.first(where: { $0.title == title })?.view as? NSScrollView {
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+    }
+
+    private var visiblePageTitles: [String] {
+        customizeFonts.state == .on ? ["一般", "顯示", "字體"] : ["一般", "顯示"]
+    }
+
+    @objc private func pageSwitcherChanged() {
+        let labels = visiblePageTitles
+        guard labels.indices.contains(pageSwitcher.selectedSegment) else { return }
+        selectPage(labels[pageSwitcher.selectedSegment])
+    }
+
+    /// 字體 is a page only while 自訂字體 is on; keep the current page if
+    /// it is still there.
     private func refreshOptionalTabs() {
-        let selected = tabs.selectedTabViewItem?.label
-        guard let fontsTab else { return }
-        let present = tabs.tabViewItems.contains { $0 === fontsTab }
-        if customizeFonts.state == .on, !present {
-            tabs.addTabViewItem(fontsTab)
-        } else if customizeFonts.state != .on, present {
-            tabs.removeTabViewItem(fontsTab)
+        let labels = visiblePageTitles
+        pageSwitcher.segmentCount = labels.count
+        for (index, label) in labels.enumerated() {
+            pageSwitcher.setLabel(label, forSegment: index)
+            pageSwitcher.setWidth(0, forSegment: index)
         }
-        if let selected,
-           let match = tabs.tabViewItems.first(where: { $0.label == selected }) {
-            tabs.selectTabViewItem(match)
-        } else if tabs.selectedTabViewItem == nil {
-            tabs.selectTabViewItem(at: 0)
-        }
+        selectPage(labels.contains(selectedPageTitle) ? selectedPageTitle : "一般")
     }
 
     @objc private func customizeChanged() {
@@ -1154,31 +1375,6 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         window?.contentView?.needsDisplay = true
     }
 
-    private func row(_ title: String, _ control: NSView, information: String? = nil) -> NSView {
-        let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 12)
-        let titleViews: [NSView]
-        if let information {
-            titleViews = [label, informationIcon(information)]
-        } else {
-            titleViews = [label]
-        }
-        let titleStack = NSStackView(views: titleViews)
-        titleStack.orientation = .horizontal
-        titleStack.alignment = .centerY
-        titleStack.spacing = 4
-        titleStack.widthAnchor.constraint(equalToConstant: 112).isActive = true
-        let row = NSStackView(views: [titleStack, control])
-        row.orientation = .horizontal
-        row.alignment = .centerY
-        row.spacing = 10
-        return row
-    }
-
-    private func informationIcon(_ text: String) -> NSView {
-        CyderInformationButton(explanation: text)
-    }
-
     private func multilineInput(_ textView: NSTextView) -> NSScrollView {
         let scroll = NSScrollView()
         scroll.borderType = .bezelBorder
@@ -1187,8 +1383,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         scroll.drawsBackground = true
         scroll.backgroundColor = .textBackgroundColor
         scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.widthAnchor.constraint(equalToConstant: 360).isActive = true
-        scroll.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        scroll.heightAnchor.constraint(equalToConstant: 44).isActive = true
         textView.minSize = NSSize(width: 0, height: 0)
         textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.isVerticallyResizable = true

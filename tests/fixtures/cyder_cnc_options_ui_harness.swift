@@ -25,7 +25,7 @@ setState("off")
 private let options = CyderDirectDrawOptions(executable: URL(fileURLWithPath: "/owned-fixture/game.exe"))
 options.canMutate = { true }
 options.selectedBackend = { .default }
-let controls = options.rows.flatMap(descendants)
+let controls = options.controls.flatMap(descendants)
 let rate = controls.first { $0.identifier?.rawValue == "game-cnc-frame-rate" } as! NSPopUpButton
 let filter = controls.first { $0.identifier?.rawValue == "game-cnc-filter" } as! NSPopUpButton
 let toggle = options.toggle

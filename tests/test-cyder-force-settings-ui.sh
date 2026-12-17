@@ -207,7 +207,8 @@ assert_not_contains "$library_ui" "customizeDisplay" "display override is a dire
 assert_contains "$library_ui" "customizeFonts" "options should gate font overrides behind a switch"
 assert_not_contains "$library_ui" "customizeGraphics" "graphics override is a direct backend selector"
 assert_contains "$library_ui" '"啟動選項"' "general options tab should label launch arguments as 啟動選項"
-assert_contains "$library_ui" 'title: "\(game.displayName) 的選項"' "options window title should identify the selected game"
+assert_contains "$library_ui" 'window.title = "\(game.displayName) 的選項"' "options window title should identify the selected game"
+assert_contains "$library_ui" 'NSTextField(labelWithString: "\(game.displayName) 的選項")' "options header should show the game's name"
 if [[ "$ui" == *'NSButton(title: "確認"'* ]]; then
   echo "ASSERT failed: settings UI should not have a confirm button" >&2
   exit 1
@@ -274,7 +275,7 @@ fi
 assert_contains "$library_ui" "NSApp.runModal(for: settingsWindow)" "game settings should be presented as a modal popover"
 assert_contains "$library_ui" "cancelButton.title = \"取消\"" "game settings should provide a cancel action"
 assert_contains "$library_ui" "confirmButton.title = \"套用\"" "game settings should provide an apply action"
-assert_contains "$library_ui" 'title: "\(game.displayName) 的選項"' "game settings title should identify the selected game"
+assert_contains "$library_ui" 'window.title = "\(game.displayName) 的選項"' "game settings title should identify the selected game"
 assert_contains "$library_ui" "使用目前選項啟動" "test action should explain that it launches with the current draft"
 assert_contains "$library_ui" "last-launch.log" "test action should mention where launch logs are written"
 assert_not_contains "$library_ui" "last-launch.log.gz" "uncompressed launch logs must not be labeled as gzip"
