@@ -92,7 +92,7 @@ starting that kind of work.
 | Checking a built `Cyder.app` or zip | `cyder-release-verify` |
 | Wine engine work | `cyder-wine-engine-redirect` |
 
-References: `docs/development-testing.md`, `docs/release-pipeline.zh-TW.md`,
+References: `docs/development-testing.md`, `docs/ui-design-spec.md` (shared UI tokens), `docs/release-pipeline.zh-TW.md`,
 `docs/release-signing.zh-TW.md`, `docs/launch-detection.md` (when Cyder shows
 `CYD-WIN-002`).
 

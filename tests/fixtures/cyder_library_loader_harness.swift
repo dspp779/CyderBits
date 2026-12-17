@@ -8,6 +8,23 @@ func pump(_ condition: () -> Bool, timeout: TimeInterval = 5) {
     precondition(condition(), "library harness timeout")
 }
 func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+/// Every text in a window uses the shared type scale (cyder_design.swift):
+/// 15 / 13 / 11pt, and 12pt only for a library tile's name or monospaced input.
+func typeScaleViolations(_ root: NSView) -> [String] {
+    views(root).compactMap { view -> String? in
+        let font: NSFont?
+        if let text = view as? NSTextView { font = text.font }
+        else if let control = view as? NSControl, !(view is NSScroller) { font = control.font }
+        else { font = nil }
+        guard let font else { return nil }
+        let size = font.pointSize
+        let named12 = size == CyderDesign.Font.exceptionSize
+            && (font.fontDescriptor.symbolicTraits.contains(.monoSpace) || view.identifier?.rawValue == "library-tile-name")
+        if CyderDesign.Font.sizes.contains(size) && (size != CyderDesign.Font.exceptionSize || named12) { return nil }
+        let text = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title ?? view.identifier?.rawValue ?? ""
+        return "\(type(of: view)) '\(text)' \(size)pt"
+    }
+}
 let root = URL(fileURLWithPath: CommandLine.arguments[1])
 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 let exe = root.appendingPathComponent("sample.exe")
@@ -86,6 +103,7 @@ precondition(counter.value == 1, "refresh grew blocked workers")
 gate.signal()
 pump { !loader.isBusy }
 precondition(views(controller.window!.contentView!).contains { ($0 as? NSTextField)?.stringValue == "尚未加入遊戲" })
+precondition(typeScaleViolations(controller.window!.contentView!.superview!).isEmpty, "empty library leaves the type scale: \(typeScaleViolations(controller.window!.contentView!.superview!))")
 controller.showRecoveryNotice()
 let dismiss = views(controller.window!.contentView!).compactMap { $0 as? NSButton }.first { $0.title == "關閉提示" }!
 dismiss.performClick(nil)
@@ -263,6 +281,17 @@ fileController.refreshRunningState()
 content.layoutSubtreeIfNeeded()
 let barTitle = views(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!
 precondition(views(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == "執行中" && !$0.isHidden })
+precondition(typeScaleViolations(frameView).isEmpty, "library leaves the type scale: \(typeScaleViolations(frameView))")
+// Status text uses the role colours; 沒有回應 is not colour alone.
+let runningLabel = views(content).compactMap { $0 as? NSTextField }.first { $0.stringValue == "執行中" }!
+precondition(runningLabel.textColor == CyderDesign.Role.ready, "執行中 is not the ready role colour")
+fileController.programClosePhase = { _ in .notResponding }
+fileController.refreshRunningState()
+precondition(runningLabel.stringValue == "▲ 沒有回應" && runningLabel.textColor == CyderDesign.Role.warning
+             && runningLabel.accessibilityLabel() == "沒有回應", "沒有回應 lacks ▲ or the warning colour")
+fileController.programClosePhase = { _ in .none }
+fileController.refreshRunningState()
+precondition(runningLabel.stringValue == "執行中" && runningLabel.accessibilityLabel() == "執行中")
 let barTitleFrame = barTitle.convert(barTitle.bounds, to: content)
 let right = launchButton.convert(launchButton.bounds, to: content)
 precondition(launchButton.title == "顯示" && content.bounds.contains(right), "launch action left the window")
@@ -271,6 +300,26 @@ precondition(abs(barTitleFrame.midY - right.midY) < 12, "selected name is not be
 func liveTile(_ index: Int) -> CyderGameTileItem { fileCollection.item(at: IndexPath(item: index, section: 0)) as! CyderGameTileItem }
 precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，執行中", "running tile is not announced")
 precondition(liveTile(1).view.accessibilityValue() as? String ?? "" == "", "idle tile is announced as running")
+// Hover fades in (120 ms) under the tile's content; Reduce Motion lands it at once.
+let hoverTile = liveTile(1).view
+let hover = views(hoverTile).compactMap { $0 as? CyderGameTileHoverView }.first!
+precondition(hoverTile.subviews.first === hover && hover.alphaValue == 0, "hover fill is not under the tile content")
+func pointer(_ type: NSEvent.EventType) -> NSEvent {
+    NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0,
+                           windowNumber: fileController.window!.windowNumber, context: nil,
+                           eventNumber: 0, trackingNumber: 0, userData: nil)!
+}
+CyderDesign.Motion.reduceMotionOverride = true
+hoverTile.mouseEntered(with: pointer(.mouseEntered))
+precondition(hover.alphaValue == 1 && hover.layer?.animation(forKey: "cyder.fade") == nil, "reduced hover animated")
+hoverTile.mouseExited(with: pointer(.mouseExited))
+precondition(hover.alphaValue == 0)
+CyderDesign.Motion.reduceMotionOverride = false
+hoverTile.mouseEntered(with: pointer(.mouseEntered))
+precondition(hover.alphaValue == 1 && hover.layer?.animation(forKey: "cyder.fade") != nil, "hover does not fade")
+hoverTile.mouseExited(with: pointer(.mouseExited))
+precondition(hover.alphaValue == 0)
+CyderDesign.Motion.reduceMotionOverride = nil
 // A tile made again by a reload keeps its running dot.
 fileController.prepareForDisplay()
 pump { !fileLoader.isBusy }
@@ -279,6 +328,31 @@ precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，�
 fileController.runningLaunch = nil
 fileController.refreshRunningState()
 precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibilityValue() as? String == "已選取")
+// The selected tile's glow grows in once; a reload does not replay it.
+func tileIcon(_ index: Int) -> NSImageView { views(liveTile(index).view).compactMap { $0 as? NSImageView }.first! }
+CyderDesign.Motion.reduceMotionOverride = false
+liveTile(1).onClick?()
+pump { tileIcon(1).shadow != nil }
+precondition(tileIcon(1).layer?.animation(forKey: "cyder.reveal-shadow") != nil, "selection glow does not grow in")
+tileIcon(1).layer?.removeAllAnimations()
+fileController.prepareForDisplay()
+pump { !fileLoader.isBusy }
+content.layoutSubtreeIfNeeded()
+precondition(tileIcon(1).shadow != nil && tileIcon(1).layer?.animation(forKey: "cyder.reveal-shadow") == nil,
+             "a reload replayed the selection glow")
+// Launching bounces the launched tile's icon; Reduce Motion keeps it still.
+var launches = 0
+let previousLaunch = fileController.onLaunch
+fileController.onLaunch = { _, _ in launches += 1 }
+CyderDesign.Motion.reduceMotionOverride = true
+launchButton.performClick(nil)
+precondition(launches == 1 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") == nil, "reduced launch bounced")
+CyderDesign.Motion.reduceMotionOverride = false
+launchButton.performClick(nil)
+precondition(launches == 2 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") != nil, "launch did not bounce the icon")
+fileController.onLaunch = previousLaunch
+CyderDesign.Motion.reduceMotionOverride = nil
+liveTile(0).onClick?()
 // Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
 let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
 precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)
