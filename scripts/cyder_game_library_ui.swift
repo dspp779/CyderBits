@@ -502,9 +502,15 @@ final class CyderGameTileHoverView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let radius = CyderDesign.Radius.tile
         let shape = NSBezierPath(roundedRect: CyderGameTileView.highlightRect(in: bounds), xRadius: radius, yRadius: radius)
-        let dark = CyderLibraryTheme.isDark(effectiveAppearance)
-        (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.controlColor.withAlphaComponent(0.72)).setFill()
+        Self.fill(dark: CyderLibraryTheme.isDark(effectiveAppearance)).setFill()
         shape.fill()
+    }
+
+    /// A faint tint of the opposite tone, so hover shows on the window
+    /// background in both appearances. (controlColor is white in light mode
+    /// and vanished on the white library.)
+    static func fill(dark: Bool) -> NSColor {
+        dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.black.withAlphaComponent(0.06)
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
