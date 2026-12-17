@@ -328,6 +328,31 @@ precondition(liveTile(0).view.accessibilityValue() as? String == "已選取，�
 fileController.runningLaunch = nil
 fileController.refreshRunningState()
 precondition(launchButton.title == "啟動遊戲" && liveTile(0).view.accessibilityValue() as? String == "已選取")
+// The selected tile's glow grows in once; a reload does not replay it.
+func tileIcon(_ index: Int) -> NSImageView { views(liveTile(index).view).compactMap { $0 as? NSImageView }.first! }
+CyderDesign.Motion.reduceMotionOverride = false
+liveTile(1).onClick?()
+pump { tileIcon(1).shadow != nil }
+precondition(tileIcon(1).layer?.animation(forKey: "cyder.reveal-shadow") != nil, "selection glow does not grow in")
+tileIcon(1).layer?.removeAllAnimations()
+fileController.prepareForDisplay()
+pump { !fileLoader.isBusy }
+content.layoutSubtreeIfNeeded()
+precondition(tileIcon(1).shadow != nil && tileIcon(1).layer?.animation(forKey: "cyder.reveal-shadow") == nil,
+             "a reload replayed the selection glow")
+// Launching bounces the launched tile's icon; Reduce Motion keeps it still.
+var launches = 0
+let previousLaunch = fileController.onLaunch
+fileController.onLaunch = { _, _ in launches += 1 }
+CyderDesign.Motion.reduceMotionOverride = true
+launchButton.performClick(nil)
+precondition(launches == 1 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") == nil, "reduced launch bounced")
+CyderDesign.Motion.reduceMotionOverride = false
+launchButton.performClick(nil)
+precondition(launches == 2 && tileIcon(1).layer?.animation(forKey: "cyder.bounce") != nil, "launch did not bounce the icon")
+fileController.onLaunch = previousLaunch
+CyderDesign.Motion.reduceMotionOverride = nil
+liveTile(0).onClick?()
 // Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
 let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
 precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)

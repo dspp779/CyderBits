@@ -828,7 +828,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         for (index, title) in graphicsBackendTitles.enumerated() {
             let radio = NSButton(radioButtonWithTitle: title, target: self, action: #selector(graphicsBackendRadioChanged(_:)))
             radio.tag = index
-            radio.font = CyderDesign.Font.body
+            radio.font = CyderDesign.Font.bodyMedium
             radio.identifier = NSUserInterfaceItemIdentifier("settings-graphics-backend-\(index)")
             let detail = NSTextField(wrappingLabelWithString: graphicsBackendHelp(graphicsBackendCase(at: index)))
             configureNote(detail)

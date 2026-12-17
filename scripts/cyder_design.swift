@@ -17,6 +17,8 @@ enum CyderDesign {
         static var title: NSFont { .systemFont(ofSize: 15, weight: .semibold) }
         /// Content, labels and buttons.
         static var body: NSFont { .systemFont(ofSize: 13) }
+        /// Choice names in a radio list.
+        static var bodyMedium: NSFont { .systemFont(ofSize: 13, weight: .medium) }
         static var bodyEmphasis: NSFont { .systemFont(ofSize: 13, weight: .semibold) }
         /// Notes, explanations and status lines.
         static var caption: NSFont { .systemFont(ofSize: 11) }

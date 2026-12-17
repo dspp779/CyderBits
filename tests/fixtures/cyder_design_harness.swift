@@ -44,7 +44,7 @@ print("PASS role text colours reach 4.5:1 in light and dark")
 
 let fonts: [(String, NSFont)] = [
     ("title", CyderDesign.Font.title), ("body", CyderDesign.Font.body),
-    ("bodyEmphasis", CyderDesign.Font.bodyEmphasis), ("caption", CyderDesign.Font.caption),
+    ("bodyEmphasis", CyderDesign.Font.bodyEmphasis), ("bodyMedium", CyderDesign.Font.bodyMedium), ("caption", CyderDesign.Font.caption),
     ("captionEmphasis", CyderDesign.Font.captionEmphasis), ("captionDigits", CyderDesign.Font.captionDigits),
     ("gameName", CyderDesign.Font.gameName()), ("gameName+", CyderDesign.Font.gameName(emphasized: true)),
     ("input", CyderDesign.Font.input),

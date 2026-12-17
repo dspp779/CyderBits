@@ -606,8 +606,6 @@ final class CyderGameTileItem: NSCollectionViewItem {
             // NSView.shadow, not the backing layer's shadow properties:
             // AppKit owns that layer and resets them when it redisplays.
             if isSelected, let glowColor {
-                let wasGlowing = icon.shadow != nil
-                defer { if !wasGlowing { CyderDesign.Motion.revealShadow(of: icon) } }
                 let glow = NSShadow()
                 glow.shadowColor = glowColor.withAlphaComponent(CyderLibraryTheme.isDark(tile.effectiveAppearance) ? 0.75 : 0.55)
                 glow.shadowBlurRadius = 12
@@ -647,6 +645,11 @@ final class CyderGameTileItem: NSCollectionViewItem {
     }
 
     func setInteractionEnabled(_ enabled: Bool) { tile.isInteractionEnabled = enabled }
+
+    /// The glow grows in (180 ms) when the user picks this game; reloads and
+    /// reused tiles show it at once.
+    @discardableResult
+    func revealGlow() -> Bool { CyderDesign.Motion.revealShadow(of: icon) }
 
     /// The launch press: the icon dips to 0.96 and springs back.
     @discardableResult
@@ -2205,7 +2208,14 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
     private let emptyAddButton = NSButton()
     private let emptyState = NSStackView()
     private var games: [CyderGameRecord] = []
-    private var selectedGameID: String?
+    private var selectedGameID: String? {
+        didSet {
+            guard selectedGameID != oldValue, let id = selectedGameID,
+                  let index = games.firstIndex(where: { $0.id == id }),
+                  let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? CyderGameTileItem else { return }
+            item.revealGlow()
+        }
+    }
     private var independentIDs: Set<String> = []
     private var gameSettingsController: CyderGameSettingsWindowController?
     private var macLauncherInstallInProgress = false
