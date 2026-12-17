@@ -353,6 +353,28 @@ precondition(launches == 2 && tileIcon(1).layer?.animation(forKey: "cyder.bounce
 fileController.onLaunch = previousLaunch
 CyderDesign.Motion.reduceMotionOverride = nil
 liveTile(0).onClick?()
+// Hover must show on the window background in both appearances (it was
+// white on white in light mode). Render the fill and compare with the window.
+for name in [NSAppearance.Name.aqua, .darkAqua] {
+    let appearance = NSAppearance(named: name)!
+    let probe = CyderGameTileHoverView(frame: NSRect(x: 0, y: 0, width: 96, height: 120))
+    probe.appearance = appearance
+    let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 120, bitsPerSample: 8,
+                                  samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                  bytesPerRow: 0, bitsPerPixel: 0)!
+    var window = NSColor.clear
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    appearance.performAsCurrentDrawingAppearance {
+        window = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!
+        window.setFill(); probe.bounds.fill()
+        probe.draw(probe.bounds)
+    }
+    NSGraphicsContext.restoreGraphicsState()
+    let fill = bitmap.colorAt(x: 48, y: 60)!.usingColorSpace(.sRGB)!
+    let delta = abs(fill.redComponent - window.redComponent) + abs(fill.greenComponent - window.greenComponent) + abs(fill.blueComponent - window.blueComponent)
+    precondition(delta * 255 >= 3 * 8, "hover fill is invisible in \(name.rawValue): \(fill) on \(window)")
+}
 // Names wrap between words ("Pretty Derby", not "Pre/tty"); CJK still breaks per character.
 let nameCell = views(fileTile.view).compactMap { $0 as? NSTextField }.first { $0.stringValue == fileGame.displayName }!.cell!
 precondition(nameCell.lineBreakMode == .byWordWrapping && nameCell.wraps && nameCell.truncatesLastVisibleLine)
