@@ -77,7 +77,7 @@ enum CyderSettingsLayout {
 
 struct CyderSettingsPage { let view: NSView }
 
-private extension NSStackView {
+extension NSStackView {
     /// Make every arranged view as wide as this vertical stack (minus its
     /// edge insets). `alignment = .width` alone does not do it.
     func fillWidth() {
@@ -89,20 +89,24 @@ private extension NSStackView {
     }
 }
 
-private final class CyderSettingsFlippedView: NSView {
+final class CyderSettingsFlippedView: NSView {
     override var isFlipped: Bool { true }
 }
 
-private final class CyderSettingsFillView: NSView {
+final class CyderSettingsFillView: NSView {
     var fill: NSColor = CyderSettingsLayout.pageFill { didSet { needsDisplay = true } }
     var bottomLine = false
+    var topLine = false
     override func draw(_ dirtyRect: NSRect) {
         // Fill bounds, not dirtyRect: since macOS 14 views do not clip to
         // their bounds, and dirtyRect can cover the sidebar next to this view.
         fill.setFill(); bounds.intersection(dirtyRect).fill()
+        CyderSettingsLayout.rowSeparator.setFill()
         if bottomLine {
-            CyderSettingsLayout.rowSeparator.setFill()
             NSRect(x: 0, y: isFlipped ? bounds.maxY - 1 : 0, width: bounds.width, height: 1).fill()
+        }
+        if topLine {
+            NSRect(x: 0, y: isFlipped ? 0 : bounds.maxY - 1, width: bounds.width, height: 1).fill()
         }
     }
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
@@ -138,8 +142,9 @@ final class CyderSettingsRowView: NSStackView {
     /// Line width left for the text column of a row in a group, given the
     /// widths of the other views in the row. The window has a fixed width,
     /// so this is known when the row is built.
-    static func textWidth(besides others: [CGFloat], spacing: CGFloat = 12) -> CGFloat {
-        CyderSettingsLayout.groupWidth - CyderSettingsLayout.rowInset * 2
+    static func textWidth(besides others: [CGFloat], spacing: CGFloat = 12,
+                          groupWidth: CGFloat = CyderSettingsLayout.groupWidth) -> CGFloat {
+        groupWidth - CyderSettingsLayout.rowInset * 2
             - others.reduce(0, +) - spacing * CGFloat(others.count)
     }
 }
