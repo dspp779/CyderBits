@@ -30,7 +30,7 @@ end
 File.write(path,JSON.generate(state))
 puts JSON.generate(state)
 ''')
-subprocess.run(['swiftc','-module-cache-path',str(tmp/'cache'),str(root/'scripts/cyder_paths.swift'),str(root/'scripts/cyder_process_runner.swift'),str(root/'scripts/cyder_directdraw_operation.swift'),str(tmp/'main.swift'),'-o',str(contents/'MacOS/CNCOptionsFixture')],check=True)
+subprocess.run(['swiftc','-module-cache-path',str(tmp/'cache'),str(root/'scripts/cyder_paths.swift'),str(root/'scripts/cyder_process_runner.swift'),str(root/'scripts/cyder_directdraw_operation.swift'),str(root/'scripts/cyder_design.swift'),str(tmp/'main.swift'),'-o',str(contents/'MacOS/CNCOptionsFixture')],check=True)
 env=dict(os.environ,CYDER_SUPPORT=str(tmp/'support'),CYDER_RUNTIME_ROOT=str(tmp/'runtime'),CYDER_CNC_UI_FIXTURE_STATE=str(tmp/'state.json'))
 subprocess.run([str(contents/'MacOS/CNCOptionsFixture')],env=env,check=True)
 PY

@@ -19,6 +19,23 @@ func views(_ root: NSView) -> [NSView] {
     }
     visit(root); return result
 }
+/// Every text in a window uses the shared type scale (cyder_design.swift):
+/// 15 / 13 / 11pt, and 12pt only for a library tile's name or monospaced input.
+func typeScaleViolations(_ root: NSView) -> [String] {
+    views(root).compactMap { view -> String? in
+        let font: NSFont?
+        if let text = view as? NSTextView { font = text.font }
+        else if let control = view as? NSControl, !(view is NSScroller) { font = control.font }
+        else { font = nil }
+        guard let font else { return nil }
+        let size = font.pointSize
+        let named12 = size == CyderDesign.Font.exceptionSize
+            && (font.fontDescriptor.symbolicTraits.contains(.monoSpace) || view.identifier?.rawValue == "library-tile-name")
+        if CyderDesign.Font.sizes.contains(size) && (size != CyderDesign.Font.exceptionSize || named12) { return nil }
+        let text = (view as? NSTextField)?.stringValue ?? (view as? NSButton)?.title ?? view.identifier?.rawValue ?? ""
+        return "\(type(of: view)) '\(text)' \(size)pt"
+    }
+}
 func renderScrollingUI(_ window: NSWindow, name: String, tab: String? = nil) throws {
     guard let folder = ProcessInfo.processInfo.environment["CYDER_SCROLL_UI_RENDER_DIR"],
           let content = window.contentView else { return }
@@ -454,5 +471,9 @@ if let path = ProcessInfo.processInfo.environment["CYDER_TEST_RENDER"] {
     }
 }
 preferences.close(); options.close(); access.quiesce(); gameAccess.quiesce(); delayed.quiesce()
+for (name, window) in [("preferences", preferences.window!), ("game options", options.window!), ("shared game options", sharedOptions.window!)] {
+    let bad = typeScaleViolations(window.contentView!.superview!)
+    check(bad.isEmpty, "\(name) leaves the type scale: \(bad)")
+}
 try Data("completed\n".utf8).write(to: root.appendingPathComponent("ui-completed"))
 print("PASS formal settings AppKit: slow first load, bounded reopen, responsive event loop, global and per-game save actions, late close fence (no Wine)")

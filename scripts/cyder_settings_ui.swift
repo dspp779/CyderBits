@@ -56,9 +56,9 @@ enum CyderSettingsLayout {
     static let windowSize = NSSize(width: 760, height: 560)
     static let sidebarWidth: CGFloat = 200
     static let headerHeight: CGFloat = 52
-    static let pageInset: CGFloat = 24
-    static let rowInset: CGFloat = 14
-    static let rowMinHeight: CGFloat = 44
+    static let pageInset = CyderDesign.Space.l
+    static let rowInset = CyderDesign.Space.m
+    static let rowMinHeight = CyderDesign.Space.rowHeight
     /// Width of a group on a page: the content column minus the page insets.
     static var groupWidth: CGFloat { windowSize.width - sidebarWidth - 1 - pageInset * 2 }
     static let pageFill = NSColor(name: nil) { appearance in
@@ -168,7 +168,7 @@ final class CyderSettingsGroupView: NSStackView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: CyderDesign.Radius.group, yRadius: CyderDesign.Radius.group)
         CyderSettingsLayout.groupFill.setFill(); shape.fill()
         CyderSettingsLayout.groupStroke.setStroke(); shape.lineWidth = 1; shape.stroke()
         let visible = arrangedSubviews.filter { !$0.isHidden }
@@ -218,7 +218,7 @@ final class CyderSettingsNavItemView: NSView {
     var isSelected = false {
         didSet {
             needsDisplay = true
-            label.font = isSelected ? .systemFont(ofSize: 13, weight: .semibold) : .systemFont(ofSize: 13)
+            label.font = isSelected ? CyderDesign.Font.bodyEmphasis : CyderDesign.Font.body
             setAccessibilitySelected(isSelected)
         }
     }
@@ -229,7 +229,7 @@ final class CyderSettingsNavItemView: NSView {
         label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        label.font = .systemFont(ofSize: 13)
+        label.font = CyderDesign.Font.body
         label.lineBreakMode = .byTruncatingTail
         let chip = CyderSettingsChipView(symbol: symbol, color: color)
         let stack = NSStackView(views: [chip, label])
@@ -253,7 +253,7 @@ final class CyderSettingsNavItemView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard isSelected else { return }
         NSColor.labelColor.withAlphaComponent(effectiveAppearance.cyderIsDark ? 0.12 : 0.08).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 7, yRadius: 7).fill()
+        NSBezierPath(roundedRect: bounds, xRadius: CyderDesign.Radius.control, yRadius: CyderDesign.Radius.control).fill()
     }
     override func viewDidChangeEffectiveAppearance() { needsDisplay = true }
     override func mouseDown(with event: NSEvent) {
@@ -333,7 +333,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         environmentUpdateRow.isHidden = !visible
         environmentUpdateLabel.stringValue = message
         environmentUpdateLabel.toolTip = message
-        environmentUpdateLabel.textColor = environmentState == .current(.needsUpdate) ? .systemOrange : .secondaryLabelColor
+        environmentUpdateLabel.textColor = environmentState == .current(.needsUpdate) ? CyderDesign.Role.warning : .secondaryLabelColor
         environmentUpdateButton.title = title
         environmentUpdateButton.isHidden = environmentBusy
         environmentUpdateButton.isEnabled = settingsReady && !environmentBusy && environmentState.initialization.canInitialize && maintenanceToken == nil
@@ -527,12 +527,12 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         header.fill = NSColor.windowBackgroundColor
         header.bottomLine = true
         header.translatesAutoresizingMaskIntoConstraints = false
-        pageTitle.font = .systemFont(ofSize: 15, weight: .semibold)
+        pageTitle.font = CyderDesign.Font.title
         pageTitle.translatesAutoresizingMaskIntoConstraints = false
         pageTitle.setContentCompressionResistancePriority(.required, for: .horizontal)
         pageTitle.setAccessibilityRole(.staticText)
 
-        status.font = .systemFont(ofSize: 11)
+        status.font = CyderDesign.Font.caption
         status.textColor = .secondaryLabelColor
         status.alignment = .right
         // Two wrapped lines: the deferred-apply notice is an instruction and
@@ -666,12 +666,12 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         syncMode.action = #selector(syncModeChanged)
         configureNote(syncModeDescription)
         updateSyncModeDescription()
-        engineVersion.font = .systemFont(ofSize: 13)
+        engineVersion.font = CyderDesign.Font.body
         engineVersion.textColor = .secondaryLabelColor
         engineVersion.alignment = .right
         engineVersion.isSelectable = true
         refreshEngineVersionLabel()
-        environmentUpdateLabel.font = .systemFont(ofSize: 11)
+        environmentUpdateLabel.font = CyderDesign.Font.caption
         environmentUpdateLabel.maximumNumberOfLines = 2
         environmentUpdateLabel.lineBreakMode = .byWordWrapping
         environmentUpdateLabel.cell?.truncatesLastVisibleLine = true
@@ -726,11 +726,12 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         var checkboxes: [(NSButton, String)] = []
         for (groupTitle, components) in cyderWinetricksComponentGroups {
             let group = NSTextField(labelWithString: groupTitle)
-            group.font = .boldSystemFont(ofSize: 12)
+            group.font = CyderDesign.Font.captionEmphasis
+            group.textColor = .secondaryLabelColor
             stack.addArrangedSubview(group)
             for component in components {
                 let checkbox = NSButton(checkboxWithTitle: component.title, target: nil, action: nil)
-                checkbox.font = .systemFont(ofSize: 12)
+                checkbox.font = CyderDesign.Font.body
                 stack.addArrangedSubview(checkbox)
                 checkboxes.append((checkbox, component.verb))
             }
@@ -827,13 +828,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         for (index, title) in graphicsBackendTitles.enumerated() {
             let radio = NSButton(radioButtonWithTitle: title, target: self, action: #selector(graphicsBackendRadioChanged(_:)))
             radio.tag = index
-            radio.font = .systemFont(ofSize: 13, weight: .medium)
+            radio.font = CyderDesign.Font.body
             radio.identifier = NSUserInterfaceItemIdentifier("settings-graphics-backend-\(index)")
             let detail = NSTextField(wrappingLabelWithString: graphicsBackendHelp(graphicsBackendCase(at: index)))
             configureNote(detail)
             let reason = NSTextField(wrappingLabelWithString: "")
             configureNote(reason)
-            reason.textColor = .systemOrange
+            reason.textColor = CyderDesign.Role.warning
             reason.isHidden = true
             let text = NSStackView(views: [radio, detail, reason])
             text.orientation = .vertical
@@ -852,7 +853,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             backendRows.append(row)
         }
         d3dmetalStatus.textColor = .secondaryLabelColor
-        d3dmetalStatus.font = .systemFont(ofSize: 13)
+        d3dmetalStatus.font = CyderDesign.Font.body
         d3dmetalStatus.maximumNumberOfLines = 3
         d3dmetalStatus.lineBreakMode = .byWordWrapping
         d3dmetalStatus.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -916,7 +917,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     @available(macOS 11.0, *)
     private func makeURIHandlerTab() -> CyderSettingsPage {
-        uriHandlerStatusLabel.font = .systemFont(ofSize: 11)
+        uriHandlerStatusLabel.font = CyderDesign.Font.caption
         uriHandlerStatusLabel.textColor = .secondaryLabelColor
 
         uriHandlerProgress.style = .spinning
@@ -1103,8 +1104,8 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         wineDiagnostics.action = #selector(wineDiagnosticsChanged)
 
         diagnosticsWarning.stringValue = "⚠ 除錯記錄會快速佔用磁碟空間，也可能讓遊戲變慢。問題重現後請切回「安靜」並清理記錄。"
-        diagnosticsWarning.textColor = .systemRed
-        diagnosticsWarning.font = .boldSystemFont(ofSize: 11)
+        diagnosticsWarning.textColor = CyderDesign.Role.danger
+        diagnosticsWarning.font = CyderDesign.Font.captionEmphasis
         diagnosticsWarning.preferredMaxLayoutWidth = CyderSettingsLayout.groupWidth - 8
         diagnosticsWarning.isHidden = true
 
@@ -1167,7 +1168,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     /// A titled group of rows, with optional notes under it.
     private func section(_ title: String, _ rows: [NSView], footer: [NSView] = []) -> NSStackView {
         let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 11, weight: .semibold)
+        heading.font = CyderDesign.Font.captionEmphasis
         heading.textColor = .secondaryLabelColor
         heading.setAccessibilityRole(.staticText)
         let headingRow = NSStackView(views: [heading])
@@ -1202,7 +1203,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     /// control aligned to the trailing edge.
     private func row(_ title: String, _ control: NSView, detail: NSView? = nil) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = CyderDesign.Font.body
         control.setAccessibilityLabel(title)
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1223,7 +1224,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private func actionRow(_ title: String, detail: String, symbol: String, color: NSColor, button: NSButton) -> NSView {
         let chip = CyderSettingsChipView(symbol: symbol, color: color, size: 26)
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = CyderDesign.Font.body
         let description = NSTextField(wrappingLabelWithString: detail)
         configureNote(description)
         description.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -1255,7 +1256,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     private func configureNote(_ label: NSTextField) {
         label.textColor = .secondaryLabelColor
-        label.font = .systemFont(ofSize: 11)
+        label.font = CyderDesign.Font.caption
         label.maximumNumberOfLines = 0
         label.isSelectable = false
     }
@@ -1406,13 +1407,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         status.stringValue = message
         status.toolTip = message
         status.textColor = color
-        status.font = bold ? .boldSystemFont(ofSize: 11) : .systemFont(ofSize: 11)
+        status.font = bold ? CyderDesign.Font.captionEmphasis : CyderDesign.Font.caption
         statusDot.isHidden = message != "設定已儲存" && message != "已儲存"
     }
 
     private func showDeferredSettingsNotice() {
         applyButton.isHidden = false
-        showStatus("待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。", color: .systemOrange, bold: true)
+        showStatus("待套用：同步機制、高解析度、字體設定。請關閉所有 Windows 程序後按「套用設定」。", color: CyderDesign.Role.warning, bold: true)
     }
 
     private func saveImmediately(registrySetting: String? = nil, deferredChange: Bool = false) {
@@ -1444,7 +1445,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             prefixApplyPending = !ok
             if !ok {
                 showSettingsIssue("設定已儲存，但無法更新 Windows 環境；可重試。")
-                showStatus(status.stringValue, color: .systemRed)
+                showStatus(status.stringValue, color: CyderDesign.Role.danger)
                 return
             }
         }
@@ -1483,7 +1484,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         onSaveFailed?() // clears setup chrome; success path still continues below
         guard settingsRevision == revision else { return }
         guard ok else {
-            showStatus("無法寫入 Windows 環境；設定尚未儲存", color: .systemRed)
+            showStatus("無法寫入 Windows 環境；設定尚未儲存", color: CyderDesign.Role.danger)
             return
         }
         guard await saveControls(persistDeferredSettings: true, revision: revision), settingsRevision == revision else { return }
@@ -1637,7 +1638,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             let ok = await self.onStopAllWine?() ?? false
             self.stopAllWineButton.isEnabled = !self.environmentBusy
             self.refreshRunningChrome(persistPendingWhenIdle: ok)
-            self.showStatus(ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認", color: ok ? .secondaryLabelColor : .systemRed)
+            self.showStatus(ok ? "已送出環境停止操作" : "環境停止失敗或尚未確認", color: ok ? .secondaryLabelColor : CyderDesign.Role.danger)
         }
     }
 

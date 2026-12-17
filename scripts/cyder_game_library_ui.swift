@@ -57,7 +57,7 @@ private func addCyderTitlebarBrand(
 
     let titlebar = NSView(frame: NSRect(x: 0, y: 0, width: 0, height: 32))
     let titleLabel = NSTextField(labelWithString: title)
-    titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+    titleLabel.font = CyderDesign.Font.bodyEmphasis
     titleLabel.textColor = .labelColor
     let brandViews: [NSView]
     if let image {
@@ -222,18 +222,21 @@ private final class CyderInformationButton: NSButton {
         if let popover, popover.isShown { return }
 
         let label = NSTextField(wrappingLabelWithString: explanation)
-        label.font = .systemFont(ofSize: 12)
+        label.font = CyderDesign.Font.body
         label.textColor = .labelColor
         label.maximumNumberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
+        let width: CGFloat = 280, inset = CyderDesign.Space.m, vertical = CyderDesign.Space.s
+        label.preferredMaxLayoutWidth = width - inset * 2
+        let height = ceil(label.fittingSize.height) + vertical * 2
 
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 70))
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
         container.addSubview(label)
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 14),
-            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -14),
-            label.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
-            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -12),
+            label.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: inset),
+            label.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -inset),
+            label.topAnchor.constraint(equalTo: container.topAnchor, constant: vertical),
+            label.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -vertical),
         ])
 
         let controller = NSViewController()
@@ -393,23 +396,41 @@ private final class CyderGameTileView: NSView {
             if !isInteractionEnabled { isHovered = false }
         }
     }
-    var isTileSelected = false { didSet { needsDisplay = true } }
+    var isTileSelected = false { didSet { needsDisplay = true; refreshHover() } }
     var onAppearanceChanged: (() -> Void)?
-    private var isHovered = false { didSet { needsDisplay = true } }
+    private(set) var isHovered = false { didSet { if isHovered != oldValue { refreshHover() } } }
     private var trackingAreaRef: NSTrackingArea?
+    /// The hover fill fades in and out (120 ms) on its own layer; selection
+    /// is drawn by the tile itself and replaces it.
+    let hoverFill = CyderGameTileHoverView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        hoverFill.frame = bounds
+        hoverFill.autoresizingMask = [.width, .height]
+        hoverFill.wantsLayer = true
+        hoverFill.alphaValue = 0
+        addSubview(hoverFill)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private func refreshHover() {
+        CyderDesign.Motion.fade(hoverFill, to: isHovered && !isTileSelected ? 1 : 0, duration: CyderDesign.Motion.hover)
+    }
+
+    /// Keep the visual padding around the icon and title balanced. The tile
+    /// content sits near the top, so the highlight extends to the top edge
+    /// while trimming excess space below the title.
+    static func highlightRect(in bounds: NSRect) -> NSRect {
+        NSRect(x: bounds.minX + 4, y: bounds.minY + 4, width: max(0, bounds.width - 8), height: max(0, bounds.height - 4))
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        // Keep the visual padding around the icon and title balanced. The tile
-        // content sits near the top, so the highlight extends to the top edge
-        // while trimming excess space below the title.
-        let highlightRect = NSRect(
-            x: bounds.minX + 4,
-            y: bounds.minY + 4,
-            width: max(0, bounds.width - 8),
-            height: max(0, bounds.height - 4)
-        )
-        let shape = NSBezierPath(roundedRect: highlightRect, xRadius: 12, yRadius: 12)
+        let highlightRect = Self.highlightRect(in: bounds)
+        let radius = CyderDesign.Radius.tile
+        let shape = NSBezierPath(roundedRect: highlightRect, xRadius: radius, yRadius: radius)
         let dark = CyderLibraryTheme.isDark(effectiveAppearance)
         if isTileSelected {
             // A tint of the system accent, so the selection follows the
@@ -417,18 +438,16 @@ private final class CyderGameTileView: NSView {
             NSColor.controlAccentColor.withAlphaComponent(dark ? 0.30 : 0.16).setFill()
             shape.fill()
             NSColor.controlAccentColor.withAlphaComponent(dark ? 0.55 : 0.35).setStroke()
-            let ring = NSBezierPath(roundedRect: highlightRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 11.5, yRadius: 11.5)
+            let ring = NSBezierPath(roundedRect: highlightRect.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
             ring.lineWidth = 1
             ring.stroke()
-        } else if isHovered {
-            (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.controlColor.withAlphaComponent(0.72)).setFill()
-            shape.fill()
         }
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
+        hoverFill.needsDisplay = true
         onAppearanceChanged?()
     }
 
@@ -450,6 +469,9 @@ private final class CyderGameTileView: NSView {
     func resetInteractionState() {
         isHovered = false
         isTileSelected = false
+        // A reused tile starts clean, without fading out an old hover.
+        hoverFill.layer?.removeAllAnimations()
+        hoverFill.alphaValue = 0
     }
 
     override func accessibilityPerformPress() -> Bool {
@@ -473,6 +495,19 @@ private final class CyderGameTileView: NSView {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// The hover fill under a library tile's icon and name.
+final class CyderGameTileHoverView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let radius = CyderDesign.Radius.tile
+        let shape = NSBezierPath(roundedRect: CyderGameTileView.highlightRect(in: bounds), xRadius: radius, yRadius: radius)
+        let dark = CyderLibraryTheme.isDark(effectiveAppearance)
+        (dark ? NSColor.white.withAlphaComponent(0.08) : NSColor.controlColor.withAlphaComponent(0.72)).setFill()
+        shape.fill()
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
 @objc(CyderGameTileItem)
@@ -512,10 +547,11 @@ final class CyderGameTileItem: NSCollectionViewItem {
             cell.lineBreakMode = .byWordWrapping
             cell.truncatesLastVisibleLine = true
         }
+        nameLabel.identifier = NSUserInterfaceItemIdentifier("library-tile-name")
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         status.alignment = .center
-        status.font = .systemFont(ofSize: 10, weight: .medium)
+        status.font = CyderDesign.Font.caption
         status.textColor = .secondaryLabelColor
         status.translatesAutoresizingMaskIntoConstraints = false
 
@@ -570,6 +606,8 @@ final class CyderGameTileItem: NSCollectionViewItem {
             // NSView.shadow, not the backing layer's shadow properties:
             // AppKit owns that layer and resets them when it redisplays.
             if isSelected, let glowColor {
+                let wasGlowing = icon.shadow != nil
+                defer { if !wasGlowing { CyderDesign.Motion.revealShadow(of: icon) } }
                 let glow = NSShadow()
                 glow.shadowColor = glowColor.withAlphaComponent(CyderLibraryTheme.isDark(tile.effectiveAppearance) ? 0.75 : 0.55)
                 glow.shadowBlurRadius = 12
@@ -599,7 +637,7 @@ final class CyderGameTileItem: NSCollectionViewItem {
         tile.setAccessibilityHelp(readOnly ? "唯讀遊戲庫，可選取遊戲" : "選取遊戲以顯示啟動與選項按鈕")
         tile.setAccessibilityValue(isSelected ? "已選取" : "")
         nameLabel.textColor = .labelColor
-        nameLabel.font = .systemFont(ofSize: 11, weight: independent ? .semibold : .regular)
+        nameLabel.font = CyderDesign.Font.gameName(emphasized: independent)
         status.stringValue = independent ? "獨立設定" : ""
         status.isHidden = !independent
         iconTopConstraint.constant = independent ? 8 : 12
@@ -609,6 +647,10 @@ final class CyderGameTileItem: NSCollectionViewItem {
     }
 
     func setInteractionEnabled(_ enabled: Bool) { tile.isInteractionEnabled = enabled }
+
+    /// The launch press: the icon dips to 0.96 and springs back.
+    @discardableResult
+    func bounceIcon() -> Bool { CyderDesign.Motion.bounce(icon) }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -759,7 +801,7 @@ private final class CyderPlaceholderTextView: NSTextView {
         guard string.isEmpty, !placeholderString.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [
             .foregroundColor: NSColor.placeholderTextColor,
-            .font: font ?? NSFont.systemFont(ofSize: 12),
+            .font: font ?? CyderDesign.Font.input,
         ]
         let origin = NSPoint(
             x: textContainerOrigin.x + 5,
@@ -782,7 +824,7 @@ private final class CyderPlaceholderTextView: NSTextView {
 enum CyderGameOptionsLayout {
     static let windowSize = NSSize(width: 640, height: 560)
     static let headerHeight: CGFloat = 96
-    static let pageInset: CGFloat = 20
+    static let pageInset = CyderDesign.Space.window
     static var groupWidth: CGFloat { windowSize.width - pageInset * 2 }
 }
 
@@ -792,8 +834,8 @@ final class CyderGameOptionsBadgeView: NSView {
     init(title: String) {
         label = NSTextField(labelWithString: title)
         super.init(frame: .zero)
-        label.font = .systemFont(ofSize: 11, weight: .semibold)
-        label.textColor = .systemBlue
+        label.font = CyderDesign.Font.captionEmphasis
+        label.textColor = CyderDesign.Role.info
         label.translatesAutoresizingMaskIntoConstraints = false
         addSubview(label)
         NSLayoutConstraint.activate([
@@ -867,14 +909,14 @@ private final class CyderDirectDrawOptions: NSObject {
             control.target = self
             control.action = #selector(settingsChanged)
         }
-        detail.font = .systemFont(ofSize: 11)
+        detail.font = CyderDesign.Font.caption
         detail.textColor = .secondaryLabelColor
-        explanation.font = .systemFont(ofSize: 11)
+        explanation.font = CyderDesign.Font.caption
         explanation.textColor = .secondaryLabelColor
         for label in [detail, explanation] {
             label.isSelectable = true
         }
-        for button in [repair, refresh] { button.controlSize = .small; button.font = .systemFont(ofSize: 11) }
+        for button in [repair, refresh] { button.controlSize = .small; button.font = CyderDesign.Font.caption }
         repair.isHidden = true
         setControlsEnabled(false)
     }
@@ -1195,7 +1237,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         launchButton.target = self
         launchButton.action = #selector(launchGame)
         launchButton.identifier = NSUserInterfaceItemIdentifier("game-settings-test")
-        launchHint.font = .systemFont(ofSize: 11)
+        launchHint.font = CyderDesign.Font.caption
         launchHint.textColor = .secondaryLabelColor
         launchHint.alignment = .right
         launchHint.maximumNumberOfLines = 2
@@ -1205,7 +1247,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         // A link-style button: the action asks before it deletes anything.
         removeProfileButton.title = "移除獨立設定…"
         removeProfileButton.attributedTitle = NSAttributedString(string: "移除獨立設定…", attributes: [
-            .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.systemRed,
+            .font: CyderDesign.Font.caption, .foregroundColor: CyderDesign.Role.danger,
         ])
         removeProfileButton.bezelStyle = .inline
         removeProfileButton.isBordered = false
@@ -1243,7 +1285,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
             textView.isSelectable = true
             textView.isEditable = true
             textView.drawsBackground = false
-            textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+            textView.font = CyderDesign.Font.input
             textView.textColor = .labelColor
             textView.textContainerInset = NSSize(width: 4, height: 6)
         }
@@ -1281,12 +1323,12 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         icon.translatesAutoresizingMaskIntoConstraints = false
         icon.setAccessibilityElement(false)
         let title = NSTextField(labelWithString: "\(game.displayName) 的選項")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.font = CyderDesign.Font.title
         title.lineBreakMode = .byTruncatingTail
         title.toolTip = title.stringValue
         title.setAccessibilityRole(.staticText)
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        profileSummary.font = .systemFont(ofSize: 11)
+        profileSummary.font = CyderDesign.Font.caption
         profileSummary.textColor = .secondaryLabelColor
         let subtitle = NSStackView(views: [profileBadge, profileSummary, removeProfileButton])
         subtitle.spacing = 6
@@ -1464,7 +1506,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
 
     private func section(_ title: String, _ rows: [NSView]) -> NSView {
         let heading = NSTextField(labelWithString: title)
-        heading.font = .systemFont(ofSize: 11, weight: .semibold)
+        heading.font = CyderDesign.Font.captionEmphasis
         heading.textColor = .secondaryLabelColor
         let headingRow = NSStackView(views: [heading])
         headingRow.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
@@ -1485,7 +1527,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
     /// optional line under it) and a control on the trailing edge.
     private func row(_ title: String, _ control: NSView, detailLabel: NSTextField?, information: String? = nil) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = CyderDesign.Font.body
         control.setAccessibilityLabel(title)
         control.setContentHuggingPriority(.required, for: .horizontal)
         control.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -1506,7 +1548,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
     /// A text field row: title (with "?"), a full-width input, a short note.
     private func fieldRow(_ title: String, _ input: NSView, note text: String, information: String) -> NSView {
         let label = NSTextField(labelWithString: title)
-        label.font = .systemFont(ofSize: 13)
+        label.font = CyderDesign.Font.body
         let titleLine = NSStackView(views: [label, CyderInformationButton(explanation: information)])
         titleLine.spacing = 6
         let noteLabel = note(text)
@@ -1526,7 +1568,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
 
     private func note(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
-        label.font = .systemFont(ofSize: 11)
+        label.font = CyderDesign.Font.caption
         label.textColor = .secondaryLabelColor
         label.isSelectable = false
         return label
@@ -2031,7 +2073,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         let progressMessage = state == .current(.notPrepared) ? "正在初始化環境…" : presentation.message
         environmentStatus.stringValue = readOnly ? "目前僅可瀏覽；啟動與修改暫不可用" : (progressMessage ?? "")
         environmentStatus.isHidden = !readOnly && progressMessage == nil
-        environmentStatus.textColor = state.isFailed && !readOnly ? .systemRed : .secondaryLabelColor
+        environmentStatus.textColor = state.isFailed && !readOnly ? CyderDesign.Role.danger : .secondaryLabelColor
         environmentStatus.toolTip = environmentStatus.stringValue
         let engineUpdate = state == .current(.needsUpdate)
         environmentButton.title = engineUpdate ? "有可用的引擎更新" : (state == .current(.needsBootstrapUpdate) ? "完成環境準備" : "重新檢查")
@@ -2126,12 +2168,15 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
             selectionIcon.image = readOnly ? NSImage(systemSymbolName: "gamecontroller.fill", accessibilityDescription: nil) : iconStore.image(for: game)
             selectionIcon.isHidden = false
             if running {
-                selectionSubtitle.stringValue = word
-                selectionSubtitle.textColor = phase == .notResponding ? .systemOrange : (phase == .closing ? .secondaryLabelColor : .systemGreen)
+                // Not colour alone: 沒有回應 also carries ▲ (spoken without it).
+                selectionSubtitle.stringValue = phase == .notResponding ? "▲ " + word : word
+                selectionSubtitle.setAccessibilityLabel(word)
+                selectionSubtitle.textColor = phase == .notResponding ? CyderDesign.Role.warning : (phase == .closing ? .secondaryLabelColor : CyderDesign.Role.ready)
                 selectionSubtitle.toolTip = nil
             } else {
                 let path = (game.executablePath as NSString).abbreviatingWithTildeInPath
                 selectionSubtitle.stringValue = independentIDs.contains(game.id) ? "獨立設定 · " + path : path
+                selectionSubtitle.setAccessibilityLabel(nil)
                 selectionSubtitle.textColor = .secondaryLabelColor
                 selectionSubtitle.toolTip = game.executablePath
             }
@@ -2141,6 +2186,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
             selectionSubtitle.stringValue = games.isEmpty || readOnly ? "" : "按兩下遊戲即可啟動"
             selectionSubtitle.textColor = .tertiaryLabelColor
             selectionSubtitle.toolTip = nil
+            selectionSubtitle.setAccessibilityLabel(nil)
             selectionIcon.image = nil
             selectionIcon.isHidden = true
         }
@@ -2304,9 +2350,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyIcon.contentTintColor = .secondaryLabelColor
         emptyIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 34, weight: .regular)
         let emptyTitle = NSTextField(labelWithString: "尚未加入遊戲")
-        emptyTitle.font = .systemFont(ofSize: 16, weight: .semibold)
+        emptyTitle.font = CyderDesign.Font.title
         let emptyDescription = NSTextField(labelWithString: "選擇 EXE 即可開始遊玩")
-        emptyDescription.font = .systemFont(ofSize: 12)
+        emptyDescription.font = CyderDesign.Font.body
         emptyDescription.textColor = .secondaryLabelColor
         emptyAddButton.title = "加入遊戲"
         emptyAddButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "加入遊戲")
@@ -2316,7 +2362,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyAddButton.controlSize = .large
         emptyAddButton.bezelColor = .controlAccentColor
         let emptyDropHint = NSTextField(labelWithString: "也可以把 EXE 拖到這裡")
-        emptyDropHint.font = .systemFont(ofSize: 11)
+        emptyDropHint.font = CyderDesign.Font.caption
         emptyDropHint.textColor = .tertiaryLabelColor
         let emptyContent = NSStackView(views: [emptyIcon, emptyTitle, emptyDescription, emptyAddButton, emptyDropHint])
         emptyContent.orientation = .vertical
@@ -2341,7 +2387,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         emptyState.isHidden = true
         emptyState.translatesAutoresizingMaskIntoConstraints = false
 
-        loadStatus.font = .systemFont(ofSize: 11)
+        loadStatus.font = CyderDesign.Font.caption
         loadStatus.textColor = .secondaryLabelColor
         loadStatus.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(loadStatus)
@@ -2370,9 +2416,9 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
 
         selectionIcon.imageScaling = .scaleProportionallyUpOrDown
         selectionIcon.translatesAutoresizingMaskIntoConstraints = false
-        selectionTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        selectionTitle.font = CyderDesign.Font.bodyEmphasis
         selectionTitle.lineBreakMode = .byTruncatingTail
-        selectionSubtitle.font = .systemFont(ofSize: 11)
+        selectionSubtitle.font = CyderDesign.Font.caption
         selectionSubtitle.lineBreakMode = .byTruncatingMiddle
         for label in [selectionTitle, selectionSubtitle] {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -2389,7 +2435,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         selectionBar.addSubview(selectionRow)
         content.addSubview(selectionBar)
 
-        environmentStatus.font = .systemFont(ofSize: 11)
+        environmentStatus.font = CyderDesign.Font.caption
         environmentStatus.textColor = .secondaryLabelColor
         environmentStatus.maximumNumberOfLines = 1
         environmentStatus.lineBreakMode = .byTruncatingTail
@@ -2397,7 +2443,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         environmentButton.target = self; environmentButton.action = #selector(prepareEnvironment)
         environmentButton.bezelStyle = .rounded
         environmentButton.controlSize = .small
-        environmentButton.font = .systemFont(ofSize: 11)
+        environmentButton.font = CyderDesign.Font.caption
         environmentProgress.style = .spinning
         environmentProgress.controlSize = .small
         environmentProgress.setAccessibilityLabel("正在準備 Windows 環境")
@@ -2406,7 +2452,7 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         environmentControls.setViews([environmentProgress, environmentStatus, environmentButton], in: .leading)
         environmentControls.orientation = .horizontal; environmentControls.spacing = 6
         environmentControls.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        activityStatus.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        activityStatus.font = CyderDesign.Font.captionDigits
         activityStatus.textColor = .secondaryLabelColor
         activityStatus.maximumNumberOfLines = 1
         activityStatus.lineBreakMode = .byTruncatingTail
@@ -2649,6 +2695,18 @@ final class CyderGameLibraryWindowController: NSWindowController, NSWindowDelega
         if let launch = runningLaunch?(game.executableURL) { onShowProgram?(launch); return }
         // The accepted launch path performs file validation off AppKit.
         onLaunch?(game.executableURL, nil)
+        bounceLaunched(game)
+    }
+
+    private func bounceLaunched(_ game: CyderGameRecord) {
+        if let index = games.firstIndex(where: { $0.id == game.id }),
+           let item = collectionView.item(at: IndexPath(item: index, section: 0)) as? CyderGameTileItem {
+            item.bounceIcon()
+        }
+        if selectedGameID == game.id, !selectionIcon.isHidden {
+            selectionIcon.wantsLayer = true
+            CyderDesign.Motion.bounce(selectionIcon)
+        }
     }
 
     @objc private func openSettingsForSelectedGame() {
