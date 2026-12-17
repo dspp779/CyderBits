@@ -55,7 +55,7 @@
 | B1 | [#7](https://github.com/dspp779/CyderBits/issues/7)：Iris Plus 640（macOS 13）以 0.15.1 確認黑畫面與閃爍都已解決 | 2026-12-09 已請回報者測試；0.15.1 只在 HD Graphics 630 上驗證（手動設定同一變數） | 回報者確認，或附上 `last-launch.log` 再處理；確認後關閉 #7 |
 | B2 | [#23](https://github.com/dspp779/CyderBits/issues/23)：macOS 26 的 `wineboot` Segmentation fault（0.15.0 規劃的 B3） | 推測已由 Cyder014 修正，未驗證；2026-12-09 已請回報者測試 0.15.1 | macOS 26 上建立 Windows 環境成功（回報者或自有機器） |
 | B3 | Intel Mac 上強制結束一款真實遊戲（0.15.0 規劃的 B2） | Apple Silicon 已測；Intel 未測 | wineserver 不當掉、下一次啟動正常 |
-| B4 | [#34](https://github.com/dspp779/CyderBits/issues/34)：舊版更新後的圖形更新與「修復」 | 0.15.1 已修（[#35](https://github.com/dspp779/CyderBits/pull/35)），只在 Apple Silicon 以人為破壞的環境測過；App 內「修復」按鈕、Intel Mac 未實測。#35 不宣稱修好回報者的情況：仍無法清除時，紀錄會寫出阻擋的程序。2026-12-17：0.16.0 沒有相關修改；#34 上尚未請回報者以 0.15.1 重測（issue 無留言） | 回報者確認，或在 Intel Mac 走一次 App 內「修復」 |
+| B4 | [#34](https://github.com/dspp779/CyderBits/issues/34)：舊版更新後的圖形更新與「修復」 | 0.15.1 已修（[#35](https://github.com/dspp779/CyderBits/pull/35)），只在 Apple Silicon 以人為破壞的環境測過；App 內「修復」按鈕、Intel Mac 未實測。#35 不宣稱修好回報者的情況：仍無法清除時，紀錄會寫出阻擋的程序。2026-12-17：0.16.0 沒有相關修改；[已請回報者以 0.15.1 重測](https://github.com/dspp779/CyderBits/issues/34#issuecomment-7800193990) | 回報者確認，或在 Intel Mac 走一次 App 內「修復」 |
 | B5 | 啟動偵測不計入在其他桌面空間或已縮小的視窗（[launch-detection.md](../launch-detection.md)） | 已列為已知限制 | 決定是否處理；處理則需這兩種情況的測試 |
 | B6 | 發行模式完整測試中 `test-cyder-window-native` 在桌面使用中時因視窗未取得焦點而失敗 | 0.15.0、0.15.1 都遇到；`main` 上同樣失敗 | 測試在非閒置的 Mac 上也穩定，或明確標示需閒置環境 |
 
