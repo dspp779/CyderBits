@@ -26,7 +26,8 @@ Driving the game for measurements (learned 2026-12-18):
   `WINEDEBUG=-all,+pid,err+winediag` prints `wined3d_dll_init Disabling 3D
   support.` (gdi) or `Using the OpenGL renderer.` (gl) once per process.
 - The game's Alt+Enter (window enlarge) is **Command+Return** from macOS;
-  Option+Return does nothing.
+  a synthetic Option+Return event does nothing. Returning lands at 969×758,
+  not 961×753, under both gl and gdi.
 - A character does not reliably log in where it logged out. Compare a
   screenshot with the reference spot and walk back before each sample.
 - `☰` is a separate window of the game PID that sits above the game window, so
