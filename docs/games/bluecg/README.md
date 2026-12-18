@@ -23,7 +23,7 @@ BlueCG 是本專案的主要 DirectDraw PE32 驗證遊戲。
 | 最終 bitmap 平滑取樣 | 單開 GDI HALFTONE：邊緣較柔和但模糊，CPU 與晶片功率成本已實測 | [畫質與成本比較](final-blit-halftone-2026-11-01.zh-TW.md) |
 | GPU 線性平滑取樣 | 單開 GDI 四組對照：近似 HALFTONE 字體畫質，CPU 與晶片功率成本降低 | [GPU 畫質、CPU、功率與提交間隔](gpu-linear-2026-11-02.zh-TW.md) |
 | 三開 GPU 線性取樣 | 四組逐程序／功率／提交間隔與12次生命週期檢查；含戶外場景漂移限制 | [三開完整比較與字體裁圖](triple-gpu-2026-11-02.zh-TW.md) |
-| WineD3D renderer GL 與 GDI（no3d） | 三開與室內單開 GDI／GL 交替：GDI 遊戲 CPU 約 −43%／−32%，提交間隔相近；CompatDB `wined3d_renderer` 在 Cyder014 不生效 | [GL／GDI 對照（2026-12-18）](renderer-gl-vs-gdi-2026-12-18.zh-TW.md) |
+| WineD3D renderer GL 與 GDI（no3d） | 三開與室內單開 GDI／GL 交替：GDI 遊戲 CPU 約 −43%／−32%、單開晶片功率 −25%，提交間隔相近；CompatDB `wined3d_renderer` 在 Cyder014 不生效 | [GL／GDI 對照（2026-12-18）](renderer-gl-vs-gdi-2026-12-18.zh-TW.md) |
 | cnc-ddraw 色彩／平滑／官方 ☰ 選單 | HD[1] 指定 32-bit 後排除條紋；桌面無邊框驗收通過，☰ 歸屬核心且聯動仍待測 | [cnc-ddraw 與選單完整對照](cnc-ddraw-2026-11-02.zh-TW.md) |
 | 顯示／視窗 resize 黑屏 | 歷史 A6 final patch 已解決當時驗收的 resize 黑屏；不包含上述原生全螢幕缺陷 | [問題總覽與解法矩陣](../../bluecg-winemac-resize-black-screen.md) |
 | runtime 比較 | 歷史 baseline、A2、A4、A6 對照與 fallback，不是現行引擎版本清單 | [runtime comparison](../../bluecg-winemac-runtime-comparison.md) |
