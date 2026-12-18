@@ -20,6 +20,21 @@ Retina/DPI, CP950 text or multi-instance launches. General rules are in
 The launcher PID is not the game PID. Confirm `bluecg.exe` by window title and
 PID before measuring or clicking.
 
+Driving the game for measurements (learned 2026-12-18):
+
+- Prove the renderer per game process from the log, not the environment:
+  `WINEDEBUG=-all,+pid,err+winediag` prints `wined3d_dll_init Disabling 3D
+  support.` (gdi) or `Using the OpenGL renderer.` (gl) once per process.
+- The game's Alt+Enter (window enlarge) is **Command+Return** from macOS;
+  Option+Return does nothing.
+- A character does not reliably log in where it logged out. Compare a
+  screenshot with the reference spot and walk back before each sample.
+- `☰` is a separate window of the game PID that sits above the game window, so
+  a click guard must check the window under the click point.
+- When iTerm2 is in front, the first guarded click on the game is refused;
+  focus the game by its title bar first, so a stray click cannot walk the
+  character.
+
 ## Offline tests (no game needed)
 
 ```bash
