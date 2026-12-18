@@ -20,6 +20,22 @@ Retina/DPI, CP950 text or multi-instance launches. General rules are in
 The launcher PID is not the game PID. Confirm `bluecg.exe` by window title and
 PID before measuring or clicking.
 
+Driving the game for measurements (learned 2026-12-18):
+
+- Prove the renderer per game process from the log, not the environment:
+  `WINEDEBUG=-all,+pid,err+winediag` prints `wined3d_dll_init Disabling 3D
+  support.` (gdi) or `Using the OpenGL renderer.` (gl) once per process.
+- The game's Alt+Enter (window enlarge) is **Command+Return** from macOS;
+  a synthetic Option+Return event does nothing. Returning lands at 969×758,
+  not 961×753, under both gl and gdi.
+- A character does not reliably log in where it logged out. Compare a
+  screenshot with the reference spot and walk back before each sample.
+- `☰` is a separate window of the game PID that sits above the game window, so
+  a click guard must check the window under the click point.
+- When iTerm2 is in front, the first guarded click on the game is refused;
+  focus the game by its title bar first, so a stray click cannot walk the
+  character.
+
 ## Offline tests (no game needed)
 
 ```bash
@@ -70,7 +86,12 @@ the game folder (`--ddraw-source official` copies `DDRAW.dll` to `ddraw.dll`,
 bash scripts/run-bluecg.sh --prefix /path/to/test-prefix --game-dir /path/to/bluecg-copy --wine-install "$HOME/.cyder/runtime/Engines/wine-x86_64" --ddraw-source local --dry-run
 ```
 
-Drop `--dry-run` to launch; add `--direct` to skip the launcher. `--soft3d`
+Drop `--dry-run` to launch. `--direct` skips the launcher, but its built-in
+game arguments are stale: in December 2026 a direct launch stopped at
+"GraphicV3.bin 開啟失敗", and the current launcher passes many more arguments
+(V2/V3/PUK/JOY resource indices and a server list) than the script does. A
+direct launch with the launcher's full arguments is untested. Go through the
+launcher until the script's arguments are updated. `--soft3d`
 changes two things at once (`3Ddevice:0` and no `GAHD`), so do not use it as a
 renderer A/B. Renderer comparisons, CPU, frame-time and power measurements
 follow [benchmark-protocol.zh-TW.md](benchmark-protocol.zh-TW.md) with

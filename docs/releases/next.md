@@ -17,8 +17,8 @@
 - [ ] A／D6：「進地圖後先打一隻怪」寫進玩家指南與遊戲提示
 - [ ] A：依 D0 結果決定 D1–D5 做哪些
 - [ ] E2／[#15](https://github.com/dspp779/CyderBits/issues/15)：取得回報環境（macOS／晶片、Cyder 與 engine 版本、客戶端版本、最後正常日期、模式、Retina／DPI、場景）
-- [ ] E2：同遊戲檔、同場景做 `gl → no3d → gl` A/B/A，單開與三開；記錄各程序 CPU 與幀時間中位數、P95／P99、長幀
-- [ ] E2：確認實際載入的 `ddraw.dll` 與 renderer；檢查畫質、縮放、Alt+Enter、最小化／還原
+- [x] E2：同遊戲檔、同場景做 `gl → no3d → gl` A/B/A，單開與三開；記錄各程序 CPU 與幀時間中位數、P95／P99、長幀（[2026-12-18 報告](../games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)）：實際順序為 no3d → gl → no3d
+- [x] E2：確認實際載入的 `ddraw.dll` 與 renderer；檢查畫質、縮放、Alt+Enter、最小化／還原（[2026-12-18 報告](../games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)）：renderer 由每個遊戲程序的 log 證實；放大只測到約 1.1×
 - [ ] E2：依結果決定是否以 CompatDB `wined3d_renderer: gdi` 套用，並回覆 #15
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
 - [ ] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；修改後尚未在畫面上看過

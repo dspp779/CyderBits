@@ -57,7 +57,11 @@ AX buttons; the launcher PID is usually not the game PID.
 1. Compile the scripts you need into `$TMPDIR` with `swiftc -O` first
    (`swift file` costs 1–2 s per run and throws off key timing). Run
    `scripts/guarded-click.swift` without `--click` to preview; add `--click`
-   only after confirming the target, to send one click. For keys (movement,
+   only after confirming the target, to send one click (`--double-click`
+   for lists that only react to a double-click, such as BlueCG's sub-server
+   list). The target must be the topmost window under the click point; small
+   sibling windows of the same game (BlueCG's `☰`) elsewhere do not block
+   it. For keys (movement,
    attack, skills) use `scripts/guarded-key.swift`: preview first, then add
    `--send` to send one key press or one `--hold` long press.
 2. The scripts refuse a mismatched PID, window ID or title, out-of-bounds

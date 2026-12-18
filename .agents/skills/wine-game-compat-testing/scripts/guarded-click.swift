@@ -7,15 +7,16 @@ func refuse(_ message: String) -> Never {
     fputs("REFUSED: \(message)\n", stderr); exit(2)
 }
 let args = Array(CommandLine.arguments.dropFirst())
-guard args.count == 5 || (args.count == 6 && args[5] == "--click"),
+guard args.count == 5 || (args.count == 6 && (args[5] == "--click" || args[5] == "--double-click")),
       let pid = Int32(args[0]), pid > 0,
       let windowID = Int(args[1]), windowID > 0,
       let x = Double(args[3]), let y = Double(args[4]), x.isFinite, y.isFinite, x >= 0, y >= 0 else {
-    refuse("usage: swift guarded-click.swift PID WINDOW_ID 'EXACT_TITLE' X_POINTS Y_POINTS [--click]")
+    refuse("usage: swift guarded-click.swift PID WINDOW_ID 'EXACT_TITLE' X_POINTS Y_POINTS [--click|--double-click]")
 }
 let expectedTitle = args[2]
 let relative = CGPoint(x: x, y: y)
 let execute = args.count == 6
+let presses = args.count == 6 && args[5] == "--double-click" ? 2 : 1
 func rows() -> [[String: Any]] {
     CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
 }
@@ -59,8 +60,17 @@ for _ in 0..<20 {
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
 }
 func verifiedPoint() -> CGPoint {
+    // The topmost normal window *under the click point* must be the target. A
+    // game may own small sibling windows (BlueCG's "☰" menu) that sit above it
+    // without covering the point; those must not block the click.
+    let target = CGPoint(x: initialBounds.minX + relative.x, y: initialBounds.minY + relative.y)
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
-          let top = rows().first(where: { $0[kCGWindowLayer as String] as? Int == 0 }) else { refuse("target not frontmost") }
+          let top = rows().first(where: { row in
+              guard row[kCGWindowLayer as String] as? Int == 0,
+                    let raw = row[kCGWindowBounds as String] as? [String: Any],
+                    let b = CGRect(dictionaryRepresentation: raw as CFDictionary) else { return false }
+              return b.contains(target)
+          }) else { refuse("target not frontmost") }
     let bounds = boundsFor(top)
     guard bounds == initialBounds else { refuse("window moved or resized; capture again") }
     return CGPoint(x: bounds.minX + relative.x, y: bounds.minY + relative.y)
@@ -70,12 +80,17 @@ guard let source = CGEventSource(stateID: .hidSystemState),
       let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
       let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
       let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { refuse("event creation failed") }
-down.setIntegerValueField(.mouseEventClickState, value: 1)
-up.setIntegerValueField(.mouseEventClickState, value: 1)
 move.post(tap: .cghidEventTap)
 usleep(100000)
-_ = verifiedPoint()
-down.post(tap: .cghidEventTap)
-usleep(150000)
-up.post(tap: .cghidEventTap)
-print("SENT ONE CLICK: pid=\(pid) window=\(windowID) relative=\(relative); verify with a fresh screenshot")
+for press in 1...presses {
+    // A double-click is two down/up pairs with click state 1 then 2, sent
+    // well inside the system double-click interval; re-verify before each.
+    _ = verifiedPoint()
+    down.setIntegerValueField(.mouseEventClickState, value: Int64(press))
+    up.setIntegerValueField(.mouseEventClickState, value: Int64(press))
+    down.post(tap: .cghidEventTap)
+    usleep(press == presses ? 150000 : 60000)
+    up.post(tap: .cghidEventTap)
+    if press < presses { usleep(80000) }
+}
+print("SENT \(presses == 2 ? "ONE DOUBLE-CLICK" : "ONE CLICK"): pid=\(pid) window=\(windowID) relative=\(relative); verify with a fresh screenshot")
