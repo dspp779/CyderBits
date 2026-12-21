@@ -21,7 +21,7 @@
 - [x] E2：確認實際載入的 `ddraw.dll` 與 renderer；檢查畫質、縮放、Alt+Enter、最小化／還原（[2026-12-18 報告](../games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)）：renderer 由每個遊戲程序的 log 證實；放大只測到約 1.1×
 - [ ] E2：依結果決定是否以 CompatDB `wined3d_renderer: gdi` 套用，並回覆 #15
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
-- [ ] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；修改後尚未在畫面上看過
+- [x] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；2026-12-21 已在測試版畫面上確認
 - [ ] F1–F4：在 macOS 12–15 各看一次遊戲庫、偏好設定、遊戲選項
 - [ ] F1–F4：在 Intel Mac 看一次
 - [ ] 發布：release note 只寫已驗收的項目
