@@ -1269,6 +1269,7 @@ final class CyderSettingsAccess {
     private let deadline: TimeInterval
     private var active: UUID?
     private var closing = false
+    private var idleHandlers: [() -> Void] = []
 
     init(url: URL = CyderPaths.support.appendingPathComponent("settings.json"), deadline: TimeInterval = 5,
          read: @escaping (URL) throws -> CyderSettings = CyderSettingsStore.readValidated) {
@@ -1304,12 +1305,23 @@ final class CyderSettingsAccess {
                 case .success(let value): completion(.ready(value))
                 case .failure(let error): completion(.failed(error))
                 }
+                // The result came first: work it started keeps the rest waiting.
+                while active == nil, !closing, !idleHandlers.isEmpty { idleHandlers.removeFirst()() }
             }
         }
     }
 
+    /// Calls back once, on the main thread, when no work is active: at once if
+    /// that is now, never after quiesce. The caller decides then whether its
+    /// request still matters, so a stalled worker collects no I/O behind it.
+    func whenIdle(_ handler: @escaping () -> Void) {
+        precondition(Thread.isMainThread)
+        guard !closing else { return }
+        if active == nil { handler() } else { idleHandlers.append(handler) }
+    }
+
     var isBusy: Bool { precondition(Thread.isMainThread); return active != nil }
-    func quiesce() { precondition(Thread.isMainThread); closing = true }
+    func quiesce() { precondition(Thread.isMainThread); closing = true; idleHandlers = [] }
 }
 
 /// Optimistic field-level edits preserve unrelated changes from another window.

@@ -67,11 +67,28 @@ precondition(busyEvents == 60 && readyEvents == 0)
 lock.lock(); precondition(reads == 1); lock.unlock()
 gate.signal(); pump { readyEvents == 1 }
 precondition(pendingEvents == 1)
+// Waiting handlers run in order after the result, one piece of work at a time.
+var order: [String] = []
+let idleGate = DispatchSemaphore(value: 0)
+let idle = CyderSettingsAccess(url: url, read: { _ in original })
+idle.whenIdle { order.append("now") }
+precondition(order == ["now"])
+idle.performWork({ idleGate.wait() }) { _ in
+    order.append("result")
+    idle.performWork({}) { _ in order.append("follow-up") }
+}
+idle.whenIdle { order.append("first"); idle.performWork({}) { _ in order.append("first done") } }
+idle.whenIdle { order.append("second") }
+precondition(order == ["now"])
+idleGate.signal(); pump { order.count == 6 }
+precondition(order == ["now", "result", "follow-up", "first", "first done", "second"], "\(order)")
+print("PASS waiting for an idle settings owner: result first, in order, one at a time")
 let quitGate = DispatchSemaphore(value: 0)
 let quitting = CyderSettingsAccess(url: url, deadline: 0.03, read: { _ in quitGate.wait(); return original })
 var quitEvents = 0, physicalReturned = false
 quitting.perform({ _ in DispatchQueue.main.async { physicalReturned = true }; return true }) { _ in quitEvents += 1 }
-quitting.quiesce(); quitGate.signal(); pump { physicalReturned }
+quitting.whenIdle { quitEvents += 1 }
+quitting.quiesce(); quitting.whenIdle { quitEvents += 1 }; quitGate.signal(); pump { physicalReturned }
 RunLoop.main.run(until: Date().addingTimeInterval(0.06))
 precondition(quitEvents == 0)
 var rejected = false

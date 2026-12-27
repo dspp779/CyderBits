@@ -284,8 +284,7 @@ check(backendRadios[0].state == .on && backendRadios.dropFirst().allSatisfy { $0
 func reasonLabel(_ radio: NSButton) -> NSTextField { (radio.superview as! NSStackView).arrangedSubviews[2] as! NSTextField }
 scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
 scrollPreferences.environmentPreparationDidFinish()
-// Wait for the refresh itself: without CrossOver both start out disabled, and a
-// second refresh asked for while the first still runs is dropped.
+// Wait for the refresh itself: without CrossOver both start out disabled.
 pump { !scrollAccess.isBusy && !backendRadios[1].isEnabled && !backendRadios[3].isEnabled }
 check(!reasonLabel(backendRadios[1]).isHidden && reasonLabel(backendRadios[1]).stringValue.hasPrefix("不可用：")
       && (reasonLabel(backendRadios[1]).stringValue.contains("macOS 14+") || reasonLabel(backendRadios[1]).stringValue.contains("GPTK")),
@@ -302,8 +301,33 @@ if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 14 {
 }
 scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
 scrollPreferences.environmentPreparationDidFinish()
-pump { !backendRadios[1].isEnabled }
+pump { !scrollAccess.isBusy && !backendRadios[1].isEnabled }
 check(backendRadios[4].isEnabled && backendRadios[0].isEnabled)
+// A refresh asked for while other work runs must still show the newest facts.
+let refreshGate = DispatchSemaphore(value: 0)
+var overtakenReads = 0
+scrollPreferences.runtimePresentationReader = { refreshGate.wait(); return CyderSettingsPresentation() }
+scrollPreferences.environmentPreparationDidFinish()
+scrollPreferences.runtimePresentationReader = { overtakenReads += 1; return CyderSettingsPresentation() }
+scrollPreferences.environmentPreparationDidFinish()
+scrollPreferences.runtimePresentationReader = { capable }
+scrollPreferences.environmentPreparationDidFinish()
+refreshGate.signal()
+pump { !scrollAccess.isBusy && backendRadios[3].isEnabled }
+check(overtakenReads == 0, "an overtaken refresh still ran")
+// Nor may a refresh discard the answer to a choice the user is waiting for.
+var choiceAnswered = false
+let answer = Timer(timeInterval: 0.02, repeats: true) { _ in
+    if NSApp.modalWindow != nil { choiceAnswered = true; NSApp.abortModal() }
+}
+RunLoop.main.add(answer, forMode: .common)
+scrollPreferences.resolveSelectedExecutable(root.appendingPathComponent("unknown-game.exe"))
+scrollPreferences.environmentPreparationDidFinish()
+pump { choiceAnswered && !scrollAccess.isBusy }
+answer.invalidate()
+scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
+scrollPreferences.environmentPreparationDidFinish()
+pump { !scrollAccess.isBusy && !backendRadios[3].isEnabled }
 backendRadios[4].performClick(nil)
 pump { (try? CyderSettingsStore.readValidated(at: settingsURL).graphicsBackend) == .wined3d }
 check(backendRadios[4].state == .on && backendRadios[0].state == .off, "radio rows did not follow the choice")
