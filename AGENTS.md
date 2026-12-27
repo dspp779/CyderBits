@@ -66,7 +66,7 @@ graphics only from an app it can verify as signed by the Cyder team):
 | Universal Swift link fails for x86_64 | `xcode-select` points at Command Line Tools | Prefix the build with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` |
 | Test build stops at `CYD-WIN-001`, log says `publisher_unverified` | Ad-hoc build cannot install graphics | Rebuild with `--sign-identity "Developer ID Application"`; do not weaken the check |
 | Suite stops printing for minutes | A test opened a real alert or app | Stub `osascript` and `open` in that test |
-| A test fails once | Could be load, focus, or a stale assertion | Rerun it alone three times and read the assertion before calling it flaky |
+| A test fails once | Could be load, focus, or a stale assertion | Read the assertion, rerun it alone once, then once on the base commit; if the base fails too, report it and carry on |
 | Wrong archive ended up in the app | The app bundles every archive in the graphics folder; packers reuse old archives | Keep only what ships in that folder; repack with `--force` after a DXVK change |
 | Someone quotes `1.4.2` / `1.2.10` as a DXVK version | Those are **MoltenVK** versions (0.15.0+ ships only 1.4.2) | DXVK is always 1.10.3; DXMT is upstream 0.80 with a Developer ID signature |
 | A button draws as a flat square box on macOS 12–15 but fine on 26+ | `NSButton()` leaves the bezel style at 0, which only macOS 26+ treats as automatic | Set `bezelStyle` on every button; `tests/test-cyder-button-bezel.sh` checks it |

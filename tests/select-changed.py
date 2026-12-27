@@ -12,7 +12,8 @@ transitively, e.g. a launcher that sources cyder-common.sh), or calls an
 affected test. A changed Swift file does not pull in every app-build test:
 `tests/run.sh --changed` typechecks the whole app instead (`--swift-changed`
 says whether to), so a Swift file no test names selects nothing extra.
-Documentation (*.md, docs/, .agents/) selects nothing. Runner files, or any
+Documentation (*.md, docs/, .agents/) and .gitignore select nothing, and neither
+does an untracked file outside scripts/, tests/ and config/ (a stray log). Runner files, or any
 other file that no test names, select ALL.
 """
 import argparse
@@ -38,12 +39,14 @@ def git(*args):
 def changed_files(base):
     files = set(git("diff", "--name-only", f"{base}...HEAD"))
     files |= set(git("diff", "--name-only", "HEAD"))
-    files |= set(git("ls-files", "--others", "--exclude-standard"))
+    # A stray log or download in the checkout must not cost a whole-suite run.
+    files |= {f for f in git("ls-files", "--others", "--exclude-standard")
+              if f.startswith(("scripts/", "tests/", "config/"))}
     return sorted(files)
 
 
 def is_doc(path):
-    return path.endswith(".md") or path.startswith(("docs/", ".agents/"))
+    return path == ".gitignore" or path.endswith(".md") or path.startswith(("docs/", ".agents/"))
 
 
 def mentions(text, path):

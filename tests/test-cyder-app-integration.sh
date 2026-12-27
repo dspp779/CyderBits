@@ -25,7 +25,7 @@ contents=tmp/'Cyder.app/Contents'
 (contents/'MacOS').mkdir(parents=True)
 (contents/'Resources').mkdir()
 (contents/'Info.plist').write_bytes(plistlib.dumps(dict(CFBundleIdentifier='local.cyder.app-integration.'+tmp.name,CFBundleExecutable='CyderSwift',CFBundleName='Cyder Integration Fixture',CFBundlePackageType='APPL',LSUIElement=True)))
-subprocess.run(['swiftc','-target','arm64-apple-macosx11.0','-module-cache-path',str(tmp/'cache')]+files+[str(tmp/'app.swift'),str(tmp/'diagnostics.swift'),str(tmp/'main.swift'),'-o',str(contents/'MacOS/CyderSwift')],check=True)
+subprocess.run(['swiftc','-target','arm64-apple-macosx11.0','-module-cache-path',str(tmp/'cache')]+files+[str(root/'tests/lib/quiet_windows.swift'),str(tmp/'app.swift'),str(tmp/'diagnostics.swift'),str(tmp/'main.swift'),'-o',str(contents/'MacOS/CyderSwift')],check=True)
 subprocess.run(['codesign','--force','--deep','--sign','-','--timestamp=none',str(tmp/'Cyder.app')],check=True)
 PY
 /usr/bin/python3 "$ROOT/tests/fixtures/cyder_app_integration.py" "$TEST_DIR"

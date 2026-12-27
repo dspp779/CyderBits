@@ -10,6 +10,9 @@
 #   bash tests/run.sh --log-dir DIR      # keep per-test logs in DIR
 #   bash tests/run.sh --timeout 300      # per-test limit in seconds (default 240;
 #                                        # 600 with CYDER_TEST_FULL_TIMING=1)
+#   bash tests/run.sh --jobs 1           # one at a time (default: 4 lanes; 1 with
+#                                        # CYDER_TEST_FULL_TIMING=1). Tests must not
+#                                        # depend on each other or show windows.
 #
 # With --changed and a changed Swift file, the whole app is typechecked first
 # (about 15 s). The runner prints the test count and an estimate from earlier
@@ -21,6 +24,7 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LIMIT=""
+JOBS="${CYDER_TEST_JOBS:-}"
 LOG_DIR=""
 LIST=0
 FILTERS=()
@@ -32,11 +36,12 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --list) LIST=1 ;;
     --timeout) LIMIT="${2:?--timeout needs seconds}"; shift ;;
+    --jobs) JOBS="${2:?--jobs needs a number}"; shift ;;
     --log-dir) LOG_DIR="${2:?--log-dir needs a directory}"; shift ;;
     --changed)
       CHANGED_REQUESTED=1
       if [[ $# -gt 1 && "$2" != -* ]]; then CHANGED_BASE="$2"; shift; fi ;;
-    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "Unknown option: $1" >&2; exit 64 ;;
     *) FILTERS+=("$1") ;;
   esac
@@ -47,6 +52,12 @@ done
 if [[ -z "$LIMIT" ]]; then
   if [[ "${CYDER_TEST_FULL_TIMING:-}" == 1 ]]; then LIMIT=600; else LIMIT=240; fi
 fi
+
+# Release runs measure real time limits, so they get the Mac to themselves.
+if [[ -z "$JOBS" ]]; then
+  if [[ "${CYDER_TEST_FULL_TIMING:-}" == 1 ]]; then JOBS=1; else JOBS=4; fi
+fi
+[[ "$JOBS" =~ ^[1-9][0-9]?$ ]] || { echo "--jobs needs a number from 1 to 99" >&2; exit 64; }
 
 CHANGED=()
 if [[ "$CHANGED_REQUESTED" -eq 1 ]]; then
@@ -106,6 +117,14 @@ for path in ${tests[@]+"${tests[@]}"}; do
   seconds="$(awk -F'\t' -v n="$(basename "$path")" '$1 == n { s = $2 } END { print s }' "$DURATIONS" 2>/dev/null)"
   if [[ -n "$seconds" ]]; then estimate=$((estimate + seconds)); known=$((known + 1)); else estimate=$((estimate + 5)); fi
 done
+# Lanes share the work, but no run is shorter than its longest test.
+longest=0
+for path in ${tests[@]+"${tests[@]}"}; do
+  seconds="$(awk -F'\t' -v n="$(basename "$path")" '$1 == n { s = $2 } END { print s + 0 }' "$DURATIONS" 2>/dev/null)"
+  [[ "${seconds:-0}" -gt "$longest" ]] && longest="$seconds"
+done
+estimate=$(((estimate + JOBS - 1) / JOBS))
+[[ "$estimate" -lt "$longest" ]] && estimate="$longest"
 echo "${#tests[@]} tests, about $((estimate / 60)) min $((estimate % 60)) s ($known timed before; limit ${LIMIT}s each)"
 
 if [[ -z "$LOG_DIR" ]]; then
@@ -122,36 +141,67 @@ fi
 export CYDER_TEST_MODULE_CACHE="$LOG_DIR/.module-cache"
 export PATH="$ROOT/tests/lib:$PATH"
 
-passed=0
-failed=()
-skipped=()
-timings="$LOG_DIR/.durations.tsv"
-: >"$timings"
+# Lanes take the next test from one list, longest first. Each test runs once:
+# making its claim folder succeeds in one lane only.
+order="$LOG_DIR/.order"
+results="$LOG_DIR/.results"
+claims="$(mktemp -d "$LOG_DIR/.claims.XXXXXX")"
+: >"$results"
 for path in ${tests[@]+"${tests[@]}"}; do
+  seconds="$(awk -F'\t' -v n="$(basename "$path")" '$1 == n { s = $2 } END { print s + 0 }' "$DURATIONS" 2>/dev/null)"
+  printf '%s\t%s\n' "${seconds:-0}" "$path"
+done | sort -s -t "$(printf '\t')" -k1,1nr | cut -f2 >"$order"
+
+run_one() {
+  local path="$1" name runner start status took
   name="$(basename "$path")"
   case "$path" in
     *.sh) runner=bash ;;
     *.py) runner=python3 ;;
     *.rb) runner=ruby ;;
   esac
-  start=$SECONDS
+  start=$SECONDS status=0
   # stdin is closed so a test that prompts fails instead of hanging the suite.
-  if ${limit[@]+"${limit[@]}"} "$runner" "$path" >"$LOG_DIR/$name.log" 2>&1 </dev/null; then
-    echo "ok   $name ($((SECONDS - start))s)"
-    passed=$((passed + 1))
-    printf '%s\t%s\n' "$name" "$((SECONDS - start))" >>"$timings"
+  ${limit[@]+"${limit[@]}"} "$runner" "$path" >"$LOG_DIR/$name.log" 2>&1 </dev/null || status=$?
+  took=$((SECONDS - start))
+  if [[ $status -eq 0 ]]; then
+    echo "ok   $name (${took}s)"
+  elif [[ $status -eq 77 && "${CYDER_TEST_FULL_TIMING:-}" != 1 ]]; then
+    echo "skip $name ($(tail -1 "$LOG_DIR/$name.log"))"
   else
-    status=$?
-    if [[ $status -eq 77 && "${CYDER_TEST_FULL_TIMING:-}" != 1 ]]; then
-      echo "skip $name ($(tail -1 "$LOG_DIR/$name.log"))"
-      skipped+=("$name")
-      continue
-    fi
     [[ $status -eq 124 ]] && echo "     $name hit the ${LIMIT}s limit (--timeout to raise it)"
-    echo "FAIL $name (exit $status, $((SECONDS - start))s) -> $LOG_DIR/$name.log"
-    failed+=("$name")
+    echo "FAIL $name (exit $status, ${took}s) -> $LOG_DIR/$name.log"
   fi
-done
+  printf '%s\t%s\t%s\n' "$status" "$name" "$took" >>"$results"
+}
+lane() {
+  local path
+  while IFS= read -r path <&3; do
+    mkdir "$claims/$(basename "$path")" 2>/dev/null || continue
+    run_one "$path"
+  done 3<"$order"
+}
+for ((n = 0; n < JOBS; n++)); do lane & done
+wait
+rm -rf "$claims"
+
+passed=0
+failed=()
+skipped=()
+timings="$LOG_DIR/.durations.tsv"
+: >"$timings"
+while IFS=$'\t' read -r status name took; do
+  if [[ "$status" -eq 0 ]]; then
+    passed=$((passed + 1))
+    printf '%s\t%s\n' "$name" "$took" >>"$timings"
+  elif [[ "$status" -eq 77 && "${CYDER_TEST_FULL_TIMING:-}" != 1 ]]; then skipped+=("$name")
+  else failed+=("$name"); fi
+done <"$results"
+# A lane that died must not turn into a pass.
+if [[ "$(wc -l <"$results")" -ne ${#tests[@]} ]]; then
+  echo "FAIL runner: $(wc -l <"$results" | tr -d ' ') of ${#tests[@]} tests reported a result" >&2
+  failed+=("(tests without a result)")
+fi
 
 # Remember how long passing tests took, for the next estimate.
 if [[ -s "$timings" ]] && mkdir -p "$(dirname "$DURATIONS")"; then

@@ -69,4 +69,4 @@ CLAUDE.local.md
 # Agent / research scratch (never commit)
 .local/
 .research/
-.tmp-*/
+.tmp-*

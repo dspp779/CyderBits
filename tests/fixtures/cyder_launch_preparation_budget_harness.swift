@@ -42,14 +42,17 @@ check(CyderProcessRunner.LauncherExecution(preparationOnly: false, isLaunch: fal
 check(CyderProcessRunner.LauncherExecution(preparationOnly: false, isLaunch: false, isObservation: false, isStop: true).deadline == 15, "stop budget changed")
 check(CyderProcessRunner.LauncherExecution(preparationOnly: false, isLaunch: false, isObservation: false, isStop: false).deadline == nil, "generic mutation gained a new deadline")
 
-// Real wall-clock child crosses the old 30-second limit under the exact
-// production-selected 120-second profile. Only then may a final child spawn.
+// A real child under the exact production-selected 120-second profile. Only
+// when it is done may a final child spawn. Release runs let it cross the old
+// 30-second limit on the clock; the budget check above covers that otherwise.
+let fullTiming = ProcessInfo.processInfo.environment["CYDER_TEST_FULL_TIMING"] == "1"
+let preparationSeconds = fullTiming ? 31.2 : 1.2
 let successfulRunner = CyderProcessRunner()
 var successful: CyderProcessRunner.Outcome?, positiveReleased = false
 let positiveStart = ProcessInfo.processInfo.systemUptime
 Task {
     successful = await CyderWineLaunchSequence.run(prepare: {
-        let result = await successfulRunner.run(process: process(["delay", "31.2", "positive.prepared"]),
+        let result = await successfulRunner.run(process: process(["delay", String(preparationSeconds), "positive.prepared"]),
             policy: prep.policy, deadline: prep.deadline, onRelease: { positiveReleased = true })
         return result == .exited(0, signalled: false) ? nil : result
     }, attachAndLaunch: {
@@ -58,7 +61,7 @@ Task {
 }
 pump(timeout: 45) { successful != nil && positiveReleased }
 let positiveElapsed = ProcessInfo.processInfo.systemUptime - positiveStart
-check(positiveElapsed > 30 && successful == .exited(0, signalled: false), "legitimate >30s preparation did not reach final spawn")
+check(positiveElapsed > preparationSeconds - 0.2 && successful == .exited(0, signalled: false), "a legitimate \(preparationSeconds)s preparation did not reach final spawn")
 check(FileManager.default.fileExists(atPath: root.appendingPathComponent("positive.final").path), "final child never actually executed")
 let observer = CyderLaunchObserver(), signal = WineActivationWaiter(prefix: root.path)
 var observed: CyderLaunchObserver.Result?, observedBudget: Double?
@@ -70,14 +73,13 @@ Task {
 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { signal.signal() }
 pump { observed != nil }
 check(observed == .activated && (observedBudget ?? 0) > 29.8, "preparation consumed the fresh 30s window observation")
-print("PASS real >30s preparation: elapsed=\(positiveElapsed), profile=mutation/120s; final child and fresh 30s observation succeeded")
+print("PASS real \(preparationSeconds)s preparation: elapsed=\(positiveElapsed), profile=mutation/120s; final child and fresh 30s observation succeeded")
 fflush(stdout)
 
 // The deadline contract on a real clock. By default a 2 s budget keeps the
 // suite fast (the 120 s value itself is asserted above);
 // CYDER_TEST_FULL_TIMING=1 waits out the actual 120 s bound (release runs).
 // The child exits late; it must never release a late final spawn.
-let fullTiming = ProcessInfo.processInfo.environment["CYDER_TEST_FULL_TIMING"] == "1"
 let timeoutBudget: TimeInterval = fullTiming ? prep.deadline! : 2
 let timeoutRunner = CyderProcessRunner()
 let timeoutChild = process(["delay", String(timeoutBudget + 2), "timeout.prepared"])

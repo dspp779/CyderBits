@@ -51,7 +51,7 @@ git -C "$repo" switch -qc topic
 
 out="$(bash "$repo/tests/run.sh" 2>&1)" && status=0 || status=$?
 assert_eq "$status" 0 "a skipped test does not fail the run"
-assert_contains "$out" "3 tests, about 0 min 15 s (0 timed before; limit 240s each)" "the run starts with a count and an estimate"
+assert_contains "$out" "3 tests, about 0 min 4 s (0 timed before; limit 240s each)" "the run starts with a count and an estimate"
 assert_contains "$(cat "$CYDER_TEST_DURATIONS")" "test-a.sh" "passing tests' durations are kept for the next estimate"
 assert_contains "$(bash "$repo/tests/run.sh" test-a.sh 2>&1)" "1 tests, about 0 min 0 s (1 timed before" "the next estimate uses them"
 assert_contains "$out" "skip test-b.sh (needs an idle desktop)" "a skip is reported with its reason"
@@ -59,6 +59,21 @@ assert_contains "$out" "passed: 2  failed: 0  skipped: 1" "the summary counts sk
 out="$(CYDER_TEST_FULL_TIMING=1 bash "$repo/tests/run.sh" 2>&1)" && status=0 || status=$?
 assert_eq "$status" 1 "a skip fails a release run"
 assert_contains "$out" "limit 600s each" "release runs allow longer tests"
+# Lanes: every test runs exactly once, side by side unless --jobs 1.
+for n in 1 2 3 4; do
+  printf '#!/bin/bash\necho x >>"%s/lane.%s"; echo start >>"%s/lanes"; sleep 1; echo end >>"%s/lanes"\n' \
+    "$TMP" "$n" "$TMP" "$TMP" >"$repo/tests/test-lane$n.sh"
+done
+bash "$repo/tests/run.sh" lane >/dev/null 2>&1
+assert_eq "$(cat "$TMP"/lane.[1-4] | wc -l | tr -d ' ')" 4 "each test runs once"
+assert_eq "$(sed -n 2p "$TMP/lanes")" start "tests run side by side"
+: >"$TMP/lanes"
+bash "$repo/tests/run.sh" --jobs 1 lane >/dev/null 2>&1
+assert_eq "$(sed -n 2p "$TMP/lanes")" end "--jobs 1 runs one test at a time"
+bash "$repo/tests/run.sh" --jobs 0 >/dev/null 2>&1 && status=0 || status=$?
+assert_eq "$status" 64 "--jobs 0 is refused"
+rm "$repo"/tests/test-lane[1-4].sh
+
 printf '#!/bin/bash\nsleep 5\n' >"$repo/tests/test-slow.sh"
 out="$(bash "$repo/tests/run.sh" --timeout 1 slow 2>&1)" && status=0 || status=$?
 assert_eq "$status" 1 "a test over the limit fails"
@@ -66,6 +81,9 @@ assert_contains "$out" "test-slow.sh hit the 1s limit" "the limit is named"
 rm "$repo/tests/test-slow.sh"
 
 assert_contains "$(bash "$repo/tests/run.sh" --changed 2>&1)" "no tests affected" "no changes run nothing"
+echo noise >"$repo/stray.log"
+assert_contains "$(bash "$repo/tests/run.sh" --changed 2>&1)" "no tests affected" "a stray untracked file runs nothing"
+rm "$repo/stray.log"
 echo 'echo a2' >"$repo/scripts/a.sh"
 out="$(bash "$repo/tests/run.sh" --changed 2>&1)"
 assert_contains "$out" "ok   test-a.sh" "an uncommitted change selects its test"
