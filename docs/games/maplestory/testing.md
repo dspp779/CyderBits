@@ -60,6 +60,81 @@ MS_ACCOUNT_ID=T9… MS_OTP=… "$K/maplestory-launch.sh" \
   `~/.cyder/runtime/Engines/wine-x86_64` is never replaced.
 - `--io-trace` adds the engine's WZ I/O trace (see Inspect below).
 
+## Start from the web page (Chrome)
+
+This route covers both 新楓之谷 and 新楓之谷：經典版 and tests the whole chain
+a player uses. The agent can run it alone once the user's Chrome is signed in.
+First verified December 2026 with `dist/Cyder.app`.
+
+```text
+web page → gamaniagames:// (新楓之谷) or nexonplug:// (經典版)
+         → CitrusGate.app (fetches the OTP, builds the arguments)
+         → /usr/bin/open <exe> --args …
+         → the default app for .exe (Cyder.app) → the game logs in by itself
+```
+
+Check the handlers before the first run (read-only):
+
+```bash
+for s in gamaniagames nexonplug; do printf "%s -> " $s; osascript -l JavaScript -e "ObjC.import('AppKit'); var u=\$.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL(\$.NSURL.URLWithString('$s://x')); u.isNil()?'(none)':u.path.js"; done
+```
+
+Both should print `CitrusGate.app`. CitrusGate opens the `.exe` with its
+default app, so the Cyder that runs is whatever `.exe` is bound to (in
+December 2026, `~/ogom/Cyderbits/dist/Cyder.app`). To test a test build,
+change that binding or CitrusGate's 以 Cyder 開啟 setting, and only with the
+user's go-ahead: it is a system setting.
+
+| Who | What |
+|---|---|
+| User | Signs in to gamapass in the Chrome that has the Claude extension. The agent never types a password or code; choosing an account that is already signed in is fine. |
+| User | Ticks 一律允許 on Chrome's "open CitrusGate?" dialog the first time. It is browser UI the agent cannot click. |
+| Agent | Uses the `claude-in-chrome` tools, in its own tab. |
+| Agent | Checks that no MapleStory, Cyder test build or `wineserver` is running. Run one game at a time: two anti-cheat stacks in one session interfere. |
+
+**新楓之谷：經典版**
+
+1. Open `https://maplestoryclassic.beanfun.com/Main` and press **啟動遊戲**.
+2. If a sign-in page opens, choose **Sign in with gamapass**, then the saved
+   account and the game account, then 繼續. After the sign-in the site starts
+   the game by itself; pressing 啟動遊戲 again is not needed.
+3. `~/games/tms_cw/Maplestory_Classic.exe` starts within seconds. The window
+   `新楓之谷：經典版` reaches 選擇伺服器／頻道 by itself.
+
+**新楓之谷**
+
+1. From the classic site, **前往新楓之谷** opens `https://maplestory.beanfun.com/Main`
+   in a new tab.
+2. Hover **遊戲** in the gamania bar at the top centre and click **線上遊戲**
+   (`https://tw.games.gamania.com/game_zone/`).
+3. If the bar at the bottom shows 登入, sign in with gamapass, then open
+   遊戲 › 線上遊戲 again. If it shows 登出, the session is already signed in.
+4. Hover the **新楓之谷 MapleStory** card and click **開始遊戲**. In the
+   account dialog, hover an account and click its **開始遊戲**.
+5. `~/games/tms/MapleStory.exe` starts at once; GGMWebStart is not involved.
+   After about a minute of LOADING the window `MapleStory` reaches the
+   character screen (快速登入). Stop there unless the user asked for more.
+6. About 2 s after the launch the page shows the alert
+   「遊戲管理器尚未更新或安裝，請前往下載。」 The site looks for the Windows
+   game manager; the game has already started, so it does no harm. Do not touch it from
+   the extension (a JS alert blocks the extension); ask the user to press 取消.
+
+**Check the result**
+
+- Start time: `ps -o lstart= -p $(pgrep -f 'MapleStory.exe|Maplestory_Classic.exe')`.
+  Print only the time, never the command line.
+- Window and screenshot: `wine-windows` and `screencapture -l` as in
+  "See the window". The window title is `MapleStory` or `新楓之谷：經典版`.
+- `grep -cE 'diagnostic event=error' ~/Library/Application\ Support/Cyder/Logs/last-launch.log`
+  should be 0. Read only `diagnostic event=` lines; the `cmd=` line holds the
+  session token.
+- To close without the computer-use tools: `pkill -TERM -f 'MapleStory.exe'`
+  (or `Maplestory_Classic.exe`). Both games then exit cleanly with no
+  `wineserver` or `grap` processes left; check with `pgrep`.
+
+The launch links, the login page URL (`OTT:…`) and the game arguments carry
+sign-in tokens. Keep them out of replies, logs, commits and issues.
+
 ## See the window
 
 Wine windows have no bundle ID, so computer-use tools cannot grant or capture

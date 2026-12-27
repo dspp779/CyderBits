@@ -119,8 +119,10 @@ The test build uses the user's **real** settings and Windows environment.
 
 ## 5. Launch a game
 
-1. Follow `docs/games/<game>/testing.md` (BlueCG has one) and the
-   `wine-game-compat-testing` skill.
+1. Follow `docs/games/<game>/testing.md` (BlueCG and MapleStory have one) and the
+   `wine-game-compat-testing` skill. MapleStory and MapleStory Classic can be
+   started from their web pages in Chrome ("Start from the web page" in
+   `docs/games/maplestory/testing.md`); the user only signs in.
 2. Stop at the screen the user asked about. Logging in, spending in-game
    currency and deleting data need the user's explicit go-ahead.
 3. Read `~/Library/Application Support/Cyder/Logs/last-launch.log` and the
