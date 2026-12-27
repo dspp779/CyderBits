@@ -1,6 +1,6 @@
 # 0.16.0 規劃
 
-> 更新：2026-12-17
+> 更新：2026-12-27
 > 狀態：**草稿。** 已納入：A 的 D0、D6、E2（[#15](https://github.com/dspp779/CyderBits/issues/15)）（2026-12-17），以及 F 介面改進（已合併到 `main`）。進度見下方清單。其餘是候選項目，列入不代表會做或會出貨；要做哪些由維護者決定，每項仍需通過驗收才進 release note。上一版的規劃與紀錄見 [0.15.0 規劃](plan-0.15.0.md)（含 0.15.1）。
 
 固定前提：
@@ -22,8 +22,7 @@
 - [ ] E2：依結果決定是否以 CompatDB `wined3d_renderer: gdi` 套用，並回覆 #15
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
 - [x] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；2026-12-21 已在測試版畫面上確認
-- [ ] F1–F4：在 macOS 12–15 各看一次遊戲庫、偏好設定、遊戲選項
-- [ ] F1–F4：在 Intel Mac 看一次
+- [x] F1–F4：完成（2026-12-27 維護者決定）。不逐版測 macOS 12–15 與 Intel Mac，**這些環境沒有測過**；改以讀程式碼確認按鈕不依賴系統預設樣式（[#37](https://github.com/dspp779/CyderBits/pull/37) 的問題），`test-cyder-button-bezel` 通過（20 個按鈕）
 - [ ] 發布：release note 只寫已驗收的項目
 
 ## 範圍（候選）
@@ -143,7 +142,9 @@
 | F6 | 修正：Winetricks 元件選擇視窗在說明與勾選項目之間有大片空白（[#45](https://github.com/dspp779/CyderBits/pull/45)；自 7 月加入此視窗起就有） | 已合併；測試版確認空白消失 | — |
 | F7 | 啟動遊戲時只讓底部選取列的圖示彈跳：「正在啟動程式…」視窗在按下後一個畫格內就蓋住遊戲格，遊戲格的彈跳看不到（[#51](https://github.com/dspp779/CyderBits/pull/51)） | 底部圖示的彈跳已在 Developer ID 測試版以 Steam 錄影確認（約 4%、180 ms） | — |
 
-未測：macOS 12–15 的外觀（目前只在 macOS 27 看過）、Intel Mac。release note 只寫已在上述環境確認的部分。
+未測：macOS 12–15 的外觀（目前只在 macOS 27 看過）、Intel Mac。2026-12-27 維護者決定不再逐版測試，F 視為完成；表中 F1–F4 的「各看一次」不再是完成條件。release note 只寫已在上述環境確認的部分。
+
+按鈕樣式（2026-12-27，只讀程式碼）：0.15.1 前遊戲庫按鈕在 macOS 13 變成白色方塊，是因為 `NSButton()` 沒有指定 `bezelStyle`（[#37](https://github.com/dspp779/CyderBits/pull/37)）。三個視窗現在的 `NSButton()` 都有指定樣式。0.16.0 新加的藍底「啟動遊戲」「加入遊戲」（`bezelColor`）沒有在舊版 macOS 上看過。
 
 同時也發現（不屬於介面改進）：在 Cyder 按「結束…」不會關閉 Steam，因為 Steam 的關閉按鈕只把它縮到系統匣；Cyder 隨後顯示「沒有回應」，需改用「強制結束」。是否處理待決定。
 
