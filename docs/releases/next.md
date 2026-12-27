@@ -1,7 +1,7 @@
 # 0.16.0 規劃
 
 > 更新：2026-12-27
-> 狀態：**草稿。** 已納入：A 的 D0、D6、E2（[#15](https://github.com/dspp779/CyderBits/issues/15)）（2026-12-17），以及 F 介面改進（已合併到 `main`）。進度見下方清單。其餘是候選項目，列入不代表會做或會出貨；要做哪些由維護者決定，每項仍需通過驗收才進 release note。上一版的規劃與紀錄見 [0.15.0 規劃](plan-0.15.0.md)（含 0.15.1）。
+> 狀態：**草稿。** 已納入：A 的 D0、D6、E2（[#15](https://github.com/dspp779/CyderBits/issues/15)）（2026-12-17），F 介面改進（已合併到 `main`），以及 G1（[#62](https://github.com/dspp779/CyderBits/issues/62)，2026-12-27）。進度見下方清單。其餘是候選項目，列入不代表會做或會出貨；要做哪些由維護者決定，每項仍需通過驗收才進 release note。上一版的規劃與紀錄見 [0.15.0 規劃](plan-0.15.0.md)（含 0.15.1）。
 
 固定前提：
 
@@ -23,6 +23,7 @@
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
 - [x] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；2026-12-21 已在測試版畫面上確認
 - [x] F1–F4：完成（2026-12-27 維護者決定）。不逐版測 macOS 12–15 與 Intel Mac，**這些環境沒有測過**；改以讀程式碼確認按鈕不依賴系統預設樣式（[#37](https://github.com/dspp779/CyderBits/pull/37) 的問題），`test-cyder-button-bezel` 通過（20 個按鈕）
+- [ ] G1／[#62](https://github.com/dspp779/CyderBits/issues/62)：`gamaniagames://` 改由「加入 macOS 應用程式」產生的 App 宣告，Cyder.app 不再固定宣告
 - [ ] 發布：release note 只寫已驗收的項目
 
 ## 範圍（候選）
@@ -148,3 +149,12 @@
 
 同時也發現（不屬於介面改進）：在 Cyder 按「結束…」不會關閉 Steam，因為 Steam 的關閉按鈕只把它縮到系統匣；Cyder 隨後顯示「沒有回應」，需改用「強制結束」。是否處理待決定。
 
+### G. 網頁啟動（已納入）
+
+2026-12-27 維護者決定納入 0.16.0。作法、實測結果與完整驗收條件見 [#62](https://github.com/dspp779/CyderBits/issues/62)。
+
+| 項目 | 內容 | 目前狀態 | 驗收 |
+|---|---|---|---|
+| G1 | 只有在 Cyder 裡安裝了 gamania Games Manager（GGM），macOS 才有 `gamaniagames://` 的處理程式：移除 Cyder.app 的固定宣告，改由「加入 macOS 應用程式」產生的 `.app` 宣告 | 未實作。2026-12-27 以測試用 App 確認：shell script 形式的 `.app`（現在產生的就是）收不到網址，需改用小型原生執行檔 | 沒有 GGM 時 macOS 不會啟動 Cyder；安裝並同意後可從網頁啟動 GGM；移除 GGM 後不再接管；從 0.15.1 更新的環境仍可使用 |
+
+相關但未納入：[#50](https://github.com/dspp779/CyderBits/issues/50)（GGM 註冊的偵測與「註冊無效」的說明）。G1 要靠這個偵測才會動作，建議一起處理。
