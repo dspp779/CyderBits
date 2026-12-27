@@ -245,6 +245,9 @@ flicker. Cyder sets that default on Intel Macs
   stays up until it is closed. Close it with its own close button too:
   `"$S/gclick" <pid> <window_id> 'CrossOver Web Browser' 20 14`. Its URL
   carries a token; do not copy it. The session then ends within seconds.
+  This happens because CX26 lacks the OEM engine's change that hands
+  `iexplore.exe` URLs to the macOS browser (dspp779/cyder-wine-engine#19);
+  once that lands, the page opens in the macOS browser and this step goes away.
 - `gclick` refuses when another window is the topmost one under the point. Two
   causes seen in December 2026:
   - A transparent full-screen window of `screencaptureui` (owner 截圖, layer 24)
