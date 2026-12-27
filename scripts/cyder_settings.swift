@@ -513,10 +513,13 @@ struct CyderSettings: Codable {
     /// Unix locale for Wine process start. Default follows macOS `AppleLocale`.
     var wineLocale: CyderWineLocale = .system
     /// "MapleStory WZ read optimization": the MapleStory-only WZ cache plus the
-    /// engine read-ahead for forward WZ scans (CYDER_MAPLESTORY_FILE_CACHE and
-    /// CYDER_MAPLESTORY_READAHEAD). The key keeps its old name so saved
+    /// engine read-ahead and cheaper cached reads (CYDER_MAPLESTORY_FILE_CACHE,
+    /// _READAHEAD and _LAZY_POSITION). The key keeps its old name so saved
     /// settings carry over.
     var maplestoryWZCache = true
+    /// Read what the first hit read last time in advance
+    /// (CYDER_MAPLESTORY_PREFETCH); only works with maplestoryWZCache on.
+    var maplestoryWZPrefetch = false
     var perExecutable: [String: CyderExecutableSettings] = [:]
     var perProfile: [String: CyderExecutableSettings] = [:]
 
@@ -528,6 +531,7 @@ struct CyderSettings: Codable {
         case graphicsBackend, dxvkFrameRate, graphicsHud, dxvkHudFrametimes, wineDiagnostics
         case wineLocale
         case maplestoryWZCache
+        case maplestoryWZPrefetch
         case scrolling
         case perExecutable, perProfile
         case fontPreset
@@ -594,6 +598,7 @@ struct CyderSettings: Codable {
         // Global UI is a switch: old unmanaged/absent values migrate to off (N).
         scrolling = CyderScrolling.sanitized(try values.decodeIfPresent(String.self, forKey: .scrolling)) == .precise ? .precise : .traditional
         maplestoryWZCache = try values.decodeIfPresent(Bool.self, forKey: .maplestoryWZCache) ?? true
+        maplestoryWZPrefetch = try values.decodeIfPresent(Bool.self, forKey: .maplestoryWZPrefetch) ?? false
         // Schema 13 stored a MoltenVK 1.4.2/1.2.10 choice ("moltenvkVariant").
         // It is ignored now: only 1.4.2 ships, and the next save drops the key.
         perExecutable = try values.decodeIfPresent([String: CyderExecutableSettings].self, forKey: .perExecutable) ?? [:]
@@ -637,6 +642,7 @@ struct CyderSettings: Codable {
         try container.encode(wineDiagnostics, forKey: .wineDiagnostics)
         try container.encode(wineLocale, forKey: .wineLocale)
         try container.encode(maplestoryWZCache, forKey: .maplestoryWZCache)
+        try container.encode(maplestoryWZPrefetch, forKey: .maplestoryWZPrefetch)
         try container.encode(scrolling, forKey: .scrolling)
         try container.encode(perExecutable, forKey: .perExecutable)
         try container.encode(perProfile, forKey: .perProfile)
@@ -993,6 +999,7 @@ struct CyderSettings: Codable {
         mark("wineDiagnostics", before.wineDiagnostics.rawValue != after.wineDiagnostics.rawValue)
         mark("wineLocale", before.wineLocale.rawValue != after.wineLocale.rawValue)
         mark("maplestoryWZCache", before.maplestoryWZCache != after.maplestoryWZCache)
+        mark("maplestoryWZPrefetch", before.maplestoryWZPrefetch != after.maplestoryWZPrefetch)
         mark("scrolling", before.scrolling != after.scrolling)
 
         let profileIDs = Set(before.perProfile.keys).union(after.perProfile.keys)

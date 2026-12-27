@@ -13,6 +13,8 @@ Commands:
 
   start   TOC.xml                      print the trace start as epoch seconds
   gaps    PRESENTS.xml PID T0 [N]      longest gaps between the game's presents
+  slow    PRESENTS.xml PID T0 A B      longest gap and total time in gaps over
+                                       33.4 ms (below ~30 fps) from epoch A to B
   bins    PRESENTS.xml PID T0 A B      presents per 200 ms from epoch A to B
   threads PROFILE.xml PID T0 A B       on-CPU samples per thread in [A, B]
   where   PROFILE.xml PID T0 A B TID [LO-HI ...]
@@ -59,6 +61,16 @@ def present_times(path, pid, t0):
     return sorted(out)
 
 
+SLOW = 0.0334
+
+
+def slow_time(ts, a, b):
+    """(longest gap, total time in gaps over SLOW, those gaps) for gaps that touch [a, b)."""
+    gaps = [(y - x, x) for x, y in zip(ts, ts[1:]) if y > a and x < b]
+    slow = [g for g in gaps if g[0] > SLOW]
+    return max((g for g, _ in gaps), default=0.0), sum(g for g, _ in slow), slow
+
+
 def samples(path, pid, t0):
     """Yield (epoch, thread fmt, [frame addresses]) for one process."""
     root, res = load(path)
@@ -95,6 +107,12 @@ def main(argv):
         gaps = sorted(((b - a, a) for a, b in zip(ts, ts[1:])), reverse=True)
         for g, a in gaps[:n]:
             print(f"gap {g * 1000:.0f} ms from {a:.3f} to {a + g:.3f}")
+    elif cmd == "slow":
+        a, b = float(args[3]), float(args[4])
+        longest, total, slow = slow_time(present_times(args[0], args[1], float(args[2])), a, b)
+        print(f"longest={longest * 1000:.0f} ms below_30fps_total={total * 1000:.0f} ms")
+        for g, x in slow:
+            print(f"gap {g * 1000:.0f} ms at +{x - a:.3f}")
     elif cmd == "bins":
         ts = present_times(args[0], args[1], float(args[2]))
         a, b = float(args[3]), float(args[4])

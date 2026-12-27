@@ -97,6 +97,7 @@ struct CyderSettingsHarness {
         precondition(store.value.dxvkHudFrametimes)
         precondition(store.value.wineDiagnostics == .quiet)
         precondition(store.value.maplestoryWZCache)
+        precondition(!store.value.maplestoryWZPrefetch)
         precondition(store.value.wineLocale == .system)
         precondition(store.environment["CYDER_WINE_DIAGNOSTICS"] == "quiet")
         precondition(store.environment["CYDER_WINE_LOCALE"] == "system")
@@ -132,6 +133,7 @@ struct CyderSettingsHarness {
             settings.dpi = 144
             settings.msync = true
             settings.maplestoryWZCache = false
+            settings.maplestoryWZPrefetch = true
             settings.perExecutable["game.exe"] = CyderExecutableSettings(
                 arguments: ["--windowed", "中文 \"測試\"", "bad\nvalue"], environment: ["GAME_PROFILE": "test"],
                 msync: false, esync: true, retinaMode: false, dpi: 96,
@@ -155,6 +157,7 @@ struct CyderSettingsHarness {
         precondition(lastModified["global.dpi"] == updatedAt)
         precondition(lastModified["global.msync"] == updatedAt)
         precondition(lastModified["global.maplestoryWZCache"] == updatedAt)
+        precondition(lastModified["global.maplestoryWZPrefetch"] == updatedAt)
         precondition(lastModified["executable:game.exe"] == updatedAt)
         let profiles = saved["perProfile"] as! [String: Any]
         precondition(profiles["not-a-profile"] == nil)
@@ -164,6 +167,7 @@ struct CyderSettingsHarness {
         let reloaded = CyderSettingsStore(url: path)
         precondition(reloaded.value.schemaVersion == 14)
         precondition(!reloaded.value.maplestoryWZCache)
+        precondition(reloaded.value.maplestoryWZPrefetch)
         precondition(reloaded.value.revision == 1)
 
         try store.update { settings in

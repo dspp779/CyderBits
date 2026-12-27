@@ -738,7 +738,7 @@ cyder_load_saved_settings() {
   # here used to replace Retina=0/DPI=96 with the global Retina preference.
   local keep_msync=0 keep_esync=0 keep_retina=0 keep_dpi=0
   local keep_mingliu=0 keep_songti=0 keep_smoothing=0 keep_power=0 keep_diagnostics=0
-  local keep_maplestory_wz_cache=0 keep_wine_locale=0 keep_scrolling=0
+  local keep_maplestory_wz_cache=0 keep_maplestory_wz_prefetch=0 keep_wine_locale=0 keep_scrolling=0
   case "${CYDER_SCROLLING_PREFERENCE-}" in unmanaged|traditional|precise) keep_scrolling=1 ;; esac
   case "${CYDER_MSYNC-}" in 0|1) keep_msync=1 ;; esac
   case "${CYDER_ESYNC-}" in 0|1) keep_esync=1 ;; esac
@@ -754,6 +754,7 @@ cyder_load_saved_settings() {
   case "${CYDER_POWER_MODE-}" in normal|background) keep_power=1 ;; esac
   case "${CYDER_WINE_DIAGNOSTICS-}" in quiet|errors|sync|unwind) keep_diagnostics=1 ;; esac
   case "${CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE-}" in 0|1) keep_maplestory_wz_cache=1 ;; esac
+  case "${CYDER_MAPLESTORY_PREFETCH_PREFERENCE-}" in 0|1) keep_maplestory_wz_prefetch=1 ;; esac
   case "${CYDER_WINE_LOCALE-}" in
     system|zh_TW.UTF-8|zh_TW|ja_JP.UTF-8|ja_JP|ko_KR.UTF-8|ko_KR|en_US.UTF-8|en_US)
       keep_wine_locale=1
@@ -770,6 +771,7 @@ cyder_load_saved_settings() {
   export CYDER_POWER_MODE="${CYDER_POWER_MODE:-normal}"
   export CYDER_WINE_DIAGNOSTICS="${CYDER_WINE_DIAGNOSTICS:-quiet}"
   export CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE="${CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE:-1}"
+  export CYDER_MAPLESTORY_PREFETCH_PREFERENCE="${CYDER_MAPLESTORY_PREFETCH_PREFERENCE:-0}"
   export CYDER_WINE_LOCALE="${CYDER_WINE_LOCALE:-system}"
   export CYDER_SCROLLING_PREFERENCE="${CYDER_SCROLLING_PREFERENCE:-traditional}"
   [[ -f "$settings" ]] || return 0
@@ -826,6 +828,13 @@ cyder_load_saved_settings() {
     case "$value" in
       true|1) export CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE=1 ;;
       false|0) export CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE=0 ;;
+    esac
+  fi
+  if [[ "$keep_maplestory_wz_prefetch" -eq 0 ]]; then
+    value="$(plutil -extract maplestoryWZPrefetch raw -o - "$settings" 2>/dev/null || true)"
+    case "$value" in
+      true|1) export CYDER_MAPLESTORY_PREFETCH_PREFERENCE=1 ;;
+      false|0) export CYDER_MAPLESTORY_PREFETCH_PREFERENCE=0 ;;
     esac
   fi
   if [[ "$keep_wine_locale" -eq 0 ]]; then
@@ -1051,10 +1060,13 @@ cyder_is_maplestory_executable() {
   [[ "$lower" == "maplestory.exe" ]]
 }
 
-# "MapleStory WZ read optimization" (settings key maplestoryWZCache) drives two
-# engine switches together: the adaptive WZ cache and the Windows-style
-# read-ahead that runs inside its window fills (Cyder014+; older engines ignore
-# CYDER_MAPLESTORY_READAHEAD). Both stay off for every other executable.
+# "MapleStory WZ read optimization" (settings key maplestoryWZCache) drives the
+# engine's WZ read switches together: the adaptive cache, the Windows-style
+# read-ahead in its window fills (Cyder014+) and cached reads without host
+# lseeks. "First-hit prefetch" (maplestoryWZPrefetch, off by default) needs them
+# and adds the prefetch of the windows the first hit read last time; the engine
+# keeps that list in the CYDER_MAPLESTORY_PREFETCH file. Older engines ignore
+# what they do not know. All stay off for every other executable.
 cyder_apply_maplestory_wz_cache() {
   local exe="$1" value=0
   if cyder_is_maplestory_executable "$exe"; then
@@ -1063,6 +1075,11 @@ cyder_apply_maplestory_wz_cache() {
   fi
   export CYDER_MAPLESTORY_FILE_CACHE="$value"
   export CYDER_MAPLESTORY_READAHEAD="$value"
+  export CYDER_MAPLESTORY_LAZY_POSITION="$value"
+  unset CYDER_MAPLESTORY_PREFETCH
+  if [[ "$value" == 1 && "${CYDER_MAPLESTORY_PREFETCH_PREFERENCE:-0}" == 1 && "${CYDER_SUPPORT:-}" == /* ]]; then
+    export CYDER_MAPLESTORY_PREFETCH="$CYDER_SUPPORT/maplestory-wz-prefetch.list"
+  fi
 }
 
 cyder_wine_is_crossover_frontend() {
@@ -2563,7 +2580,7 @@ cyder_game_environment_key_is_allowed() {
     DYLD_*|LD_*) return 1 ;;
     CYDER_SCROLLING_PREFERENCE|CYDER_LAUNCH_GROUP|CYDER_LAUNCH_PREPARATION_*) return 1 ;;
     WINEPREFIX|WINESERVER|WINEARCH|WINEDEBUG|CX_ROOT|CX_BOTTLE|CX_APPLEGPTK_LIBD3DSHARED_PATH) return 1 ;;
-    CYDER_SUPPORT|CYDER_RUNTIME_ROOT|CYDER_ENGINES|CYDER_ENGINE_NAME|CYDER_ENGINE_SRC|CYDER_SCRIPTS|CYDER_APP|CYDER_MAPLESTORY_FILE_CACHE|CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE|CYDER_MAPLESTORY_READAHEAD) return 1 ;;
+    CYDER_SUPPORT|CYDER_RUNTIME_ROOT|CYDER_ENGINES|CYDER_ENGINE_NAME|CYDER_ENGINE_SRC|CYDER_SCRIPTS|CYDER_APP|CYDER_MAPLESTORY_FILE_CACHE|CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE|CYDER_MAPLESTORY_READAHEAD|CYDER_MAPLESTORY_LAZY_POSITION|CYDER_MAPLESTORY_PREFETCH|CYDER_MAPLESTORY_PREFETCH_PREFERENCE) return 1 ;;
     CYDER_WINE_*|CYDER_SESSION_*|CYDER_DIAGNOSTIC_*|CYDER_TEST_*|CYDER_EXECUTION_*|CYDER_RESULT_FILE|CYDER_PROGRESS_FILE) return 1 ;;
     CYDER_GPTK_ROOT|CYDER_GRAPHICS_*|CYDER_CNC_*|CYDER_GAME_ARGUMENTS|CYDER_MOLTENVK_VARIANT_PREFERENCE|_CYDER_*) return 1 ;;
   esac
