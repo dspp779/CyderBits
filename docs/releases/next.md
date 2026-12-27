@@ -19,7 +19,8 @@
 - [ ] E2／[#15](https://github.com/dspp779/CyderBits/issues/15)：取得回報環境（macOS／晶片、Cyder 與 engine 版本、客戶端版本、最後正常日期、模式、Retina／DPI、場景）
 - [x] E2：同遊戲檔、同場景做 `gl → no3d → gl` A/B/A，單開與三開；記錄各程序 CPU 與幀時間中位數、P95／P99、長幀（[2026-12-18 報告](../games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)）：實際順序為 no3d → gl → no3d
 - [x] E2：確認實際載入的 `ddraw.dll` 與 renderer；檢查畫質、縮放、Alt+Enter、最小化／還原（[2026-12-18 報告](../games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)）：renderer 由每個遊戲程序的 log 證實；放大只測到約 1.1×
-- [ ] E2：依結果決定是否以 CompatDB `wined3d_renderer: gdi` 套用，並回覆 #15
+- [ ] E2：把 GDI 做成個別遊戲選項（2026-12-27 維護者決定；預設仍是 OpenGL，不用 CompatDB 自動套用），待在測試版確認
+- [ ] E2：回覆 #15
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
 - [x] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；2026-12-21 已在測試版畫面上確認
 - [x] F1–F4：完成（2026-12-27 維護者決定）。不逐版測 macOS 12–15 與 Intel Mac，**這些環境沒有測過**；改以讀程式碼確認按鈕不依賴系統預設樣式（[#37](https://github.com/dspp779/CyderBits/pull/37) 的問題），`test-cyder-button-bezel` 通過（20 個按鈕）

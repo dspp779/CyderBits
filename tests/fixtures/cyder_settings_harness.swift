@@ -14,6 +14,19 @@ struct CyderSettingsHarness {
         precondition(invalidScrolling.scrolling == .traditional)
         precondition(invalidScrolling.perExecutable["game.exe"]?.scrolling == nil)
         precondition(CyderScrolling.gameTitles == ["跟隨全域設定", "不自動套用", "傳統捲動", "精準捲動"])
+        // The WineD3D renderer is per game only: gdi round-trips, unknown
+        // values fall back to OpenGL (nil) and nothing global is written.
+        let renderers = try JSONDecoder().decode(CyderSettings.self, from: Data(#"{"wined3dRenderer":"gdi","perExecutable":{"a.exe":{"wined3dRenderer":"gdi"},"b.exe":{"wined3dRenderer":"gl"},"c.exe":{}}}"#.utf8))
+        let rendererCopy = try JSONDecoder().decode(CyderSettings.self, from: JSONEncoder().encode(renderers))
+        for value in [renderers, rendererCopy] {
+            precondition(value.perExecutable["a.exe"]?.wined3dRenderer == .gdi)
+            precondition(value.perExecutable["b.exe"]?.wined3dRenderer == nil)
+            precondition(value.perExecutable["c.exe"]?.wined3dRenderer == nil)
+        }
+        let rendererObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(renderers)) as! [String: Any]
+        precondition(rendererObject["wined3dRenderer"] == nil)
+        precondition(([nil, .gdi] as [CyderWined3dRenderer?]).allSatisfy { CyderWined3dRenderer.gameSelection(CyderWined3dRenderer.menuIndex($0)) == $0 })
+        precondition(CyderWined3dRenderer.gameSelection(-1) == nil)
         let scrollPath = path.appendingPathExtension("scrolling")
         let scrollStore = CyderSettingsStore(url: scrollPath)
         precondition(scrollStore.environment["CYDER_SCROLLING_PREFERENCE"] == "traditional")

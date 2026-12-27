@@ -418,6 +418,45 @@ global_auto_result="$(
 assert_eq "$global_auto_result" "default|<unset>" \
   "a leftover global auto graphicsBackend should be treated as default"
 
+# Per-game WineD3D renderer: only "gdi" sets WINE_D3D_CONFIG, only at the final
+# hand-off, never while cnc-ddraw is on and never over the user's own value.
+wined3d_case() { # rule JSON, CYDER_CNC_GAME_ACTIVE, inherited WINE_D3D_CONFIG
+  local request="$TMP/support/launch-requests/wined3d-request.json"
+  printf '%s' "$1" >"$request"
+  CYDER_SUPPORT="$TMP/support" CYDER_SCRIPTS="$TMP/scripts" \
+    CYDER_TEST_SETTINGS_REQUEST="$request" \
+    bash -c '
+      set -euo pipefail
+      source "$1/scripts/cyder-common.sh"
+      if [[ -n "$4" ]]; then export WINE_D3D_CONFIG="$4"; else unset WINE_D3D_CONFIG; fi
+      cyder_load_game_settings "$2"
+      loaded="${WINE_D3D_CONFIG:-<unset>}"
+      CYDER_CNC_GAME_ACTIVE="$3"
+      cyder_apply_wined3d_renderer
+      final="$(/usr/bin/env | sed -n "s/^WINE_D3D_CONFIG=//p")"
+      # The next game in the same shell must not inherit the option.
+      CYDER_TEST_SETTINGS_REQUEST="" CYDER_CNC_GAME_ACTIVE=0
+      cyder_clear_wined3d_renderer
+      cyder_apply_wined3d_renderer
+      printf "%s|%s|%s" "$loaded" "${final:-<unset>}" "${WINE_D3D_CONFIG:-<unset>}"
+    ' _ "$ROOT" "$exe" "$2" "${3:-}"
+}
+assert_eq "$(wined3d_case '{"wined3dRenderer":"gdi"}' 0)" "<unset>|renderer=gdi|<unset>" \
+  "the GDI option should reach the game process only"
+assert_eq "$(wined3d_case '{}' 0)" "<unset>|<unset>|<unset>" \
+  "no option should leave WineD3D on its OpenGL default"
+assert_eq "$(wined3d_case '{"wined3dRenderer":"vulkan"}' 0)" "<unset>|<unset>|<unset>" \
+  "an unknown renderer should be ignored"
+assert_eq "$(wined3d_case '{"wined3dRenderer":"gdi"}' 1)" "<unset>|<unset>|<unset>" \
+  "cnc-ddraw should suppress the WineD3D renderer option"
+assert_eq "$(wined3d_case '{"wined3dRenderer":"gdi","environment":{"WINE_D3D_CONFIG":"renderer=gl"}}' 0)" \
+  "renderer=gl|renderer=gl|renderer=gl" "a WINE_D3D_CONFIG typed for the game should win"
+assert_eq "$(wined3d_case '{"wined3dRenderer":"gdi"}' 0 'csmt=0')" "csmt=0|csmt=0|csmt=0" \
+  "an inherited WINE_D3D_CONFIG should win and survive the clear"
+dispatch="$(sed -n '/^  cyder_exec_game() {/,/export CYDER_EXECUTION_FINAL=1/p' "$ROOT/scripts/cyder-common.sh")"
+assert_contains "$dispatch" "cyder_apply_wined3d_renderer" \
+  "the final game hand-off should apply the WineD3D renderer option"
+
 # Runtime harness: d3dmetal + fake GPTK root must emit CYDER_GPTK_ROOT,
 # CX_APPLEGPTK_LIBD3DSHARED_PATH, and DYLD_FRAMEWORK_PATH containing external/.
 # CX_ACTIVE_GRAPHICS_BACKEND is set by Wine apply_graphics_backend() to match

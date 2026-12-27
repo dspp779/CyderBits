@@ -376,6 +376,17 @@ enum CyderScrolling: String, Codable, CaseIterable {
     var menuIndex: Int { Self.allCases.firstIndex(of: self) ?? 0 }
 }
 
+/// Per-game WineD3D renderer. Only `gdi` is stored; nil is WineD3D's OpenGL.
+/// GDI draws DirectDraw on the CPU and turns WineD3D's 3D off, so there is no
+/// global counterpart. The launcher passes it as WINE_D3D_CONFIG=renderer=gdi.
+enum CyderWined3dRenderer: String, Codable {
+    case gdi
+
+    static let gameTitles = ["OpenGL（預設）", "GDI（較省電，限 2D 遊戲）"]
+    static func gameSelection(_ index: Int) -> CyderWined3dRenderer? { index == 1 ? .gdi : nil }
+    static func menuIndex(_ value: CyderWined3dRenderer?) -> Int { value == .gdi ? 1 : 0 }
+}
+
 struct CyderExecutableSettings: Codable {
     var arguments: [String] = []
     var environment: [String: String] = [:]
@@ -390,11 +401,12 @@ struct CyderExecutableSettings: Codable {
     var graphicsBackend: CyderGraphicsBackend?
     var dxvkFrameRate: CyderDxvkFrameRate?
     var scrolling: CyderScrolling?
+    var wined3dRenderer: CyderWined3dRenderer?
 
     enum CodingKeys: String, CodingKey {
         case arguments, environment, msync, esync, retinaMode, dpi
         case fontMingLiuTarget, fontSongtiTarget, fontSmoothing, powerMode
-        case graphicsBackend, dxvkFrameRate, scrolling
+        case graphicsBackend, dxvkFrameRate, scrolling, wined3dRenderer
         case fontPreset
     }
 
@@ -413,7 +425,8 @@ struct CyderExecutableSettings: Codable {
         powerMode: String? = nil,
         graphicsBackend: CyderGraphicsBackend? = nil,
         dxvkFrameRate: CyderDxvkFrameRate? = nil,
-        scrolling: CyderScrolling? = nil
+        scrolling: CyderScrolling? = nil,
+        wined3dRenderer: CyderWined3dRenderer? = nil
     ) {
         self.arguments = arguments
         self.environment = environment
@@ -428,6 +441,7 @@ struct CyderExecutableSettings: Codable {
         self.graphicsBackend = graphicsBackend
         self.dxvkFrameRate = dxvkFrameRate
         self.scrolling = scrolling
+        self.wined3dRenderer = wined3dRenderer
     }
 
     init(from decoder: Decoder) throws {
@@ -435,6 +449,8 @@ struct CyderExecutableSettings: Codable {
         arguments = try values.decodeIfPresent([String].self, forKey: .arguments) ?? []
         environment = try values.decodeIfPresent([String: String].self, forKey: .environment) ?? [:]
         scrolling = CyderScrolling.sanitized(try values.decodeIfPresent(String.self, forKey: .scrolling))
+        wined3dRenderer = try values.decodeIfPresent(String.self, forKey: .wined3dRenderer)
+            .flatMap(CyderWined3dRenderer.init(rawValue:))
         msync = try values.decodeIfPresent(Bool.self, forKey: .msync)
         esync = try values.decodeIfPresent(Bool.self, forKey: .esync)
         retinaMode = try values.decodeIfPresent(Bool.self, forKey: .retinaMode)
@@ -476,6 +492,7 @@ struct CyderExecutableSettings: Codable {
         try container.encodeIfPresent(graphicsBackend, forKey: .graphicsBackend)
         try container.encodeIfPresent(dxvkFrameRate, forKey: .dxvkFrameRate)
         try container.encodeIfPresent(scrolling, forKey: .scrolling)
+        try container.encodeIfPresent(wined3dRenderer, forKey: .wined3dRenderer)
     }
 }
 

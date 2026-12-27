@@ -12,6 +12,18 @@
 | 停用 cnc-ddraw | 下次啟動恢復原本的 DLL 搜尋方式。已執行的遊戲不會中途換 DLL。 |
 | 驗證／更新 | 核對 app 內的官方封裝並儲存目前設定。 |
 
+## WineD3D 繪圖方式（GDI）
+
+「選項 → 顯示」的「WineD3D 繪圖方式」只影響由 WineD3D 繪圖的遊戲。預設是 OpenGL；選 GDI 時，Cyder 只對這個遊戲的程序設定 `WINE_D3D_CONFIG=renderer=gdi`，不改登錄值、不影響其他遊戲，下次啟動時生效。
+
+- **好處：** 降低 CPU 用量與耗電。只在一台 Apple M4 上以 BlueCG 量過，見 [GL／GDI 對照](games/bluecg/renderer-gl-vs-gdi-2026-12-18.zh-TW.md)。沒有證據顯示畫面會更順。
+- **限制：** 會停用 WineD3D 的 3D，所以 3D 遊戲請用 OpenGL，也沒有全域選項。
+- **畫質：** 不會改善放大時的鋸齒；要平滑請用 cnc-ddraw。
+- **cnc-ddraw 開啟時：** 遊戲不經過 WineD3D 繪圖，此選項會鎖定且不套用。
+- **自訂環境變數：** 遊戲的環境變數已填 `WINE_D3D_CONFIG` 時，以環境變數為準。
+
+確認方式：`last-launch.log` 的「Effective Wine environment」會列出 `WINE_D3D_CONFIG`。
+
 ## 啟動器與多開
 
 每個遊戲庫項目以 EXE 的實體完整路徑識別。對啟動器啟用 CNC 後，正常繼承環境的遊戲子程序會使用該啟動器的 DLL 與設定檔。一個啟動器連續開出的視窗預設使用同一份啟動設定；後續在 Cyder 修改偏好，會用於下一次由 Cyder 建立的啟動程序。
