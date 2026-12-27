@@ -7,6 +7,10 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
 
 ## [Unreleased]
 
+### Fixed
+- A `gamaniagames://` link opened while Cyder is closed no longer makes Cyder quit without a message.
+- A launch error shown when Cyder was started only for that launch stays open until it is closed.
+
 ## [0.15.1] - 2026-12-09
 
 Engine `CX26.3.0-W11-Cyder014` (unchanged); requires macOS 12 or later.

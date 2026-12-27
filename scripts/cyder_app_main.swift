@@ -119,17 +119,20 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private var recentLaunchStarts: [String: TimeInterval] = [:]
 
     private var queuedLaunches: [QueuedLaunch] = [] {
-        didSet { statusItemController.setIngressPending(libraryLaunchInProgress || !queuedLaunches.isEmpty || activeProcessOperations > 0 || !pendingLaunchAcquisitions.isEmpty) }
+        didSet { publishPendingWork() }
+    }
+    private var openLaunchDialogs = 0 {
+        didSet { publishPendingWork() }
     }
     private var didFinishLaunch = false
     private var libraryLaunchInProgress = false {
-        didSet { statusItemController.setIngressPending(libraryLaunchInProgress || !queuedLaunches.isEmpty || activeProcessOperations > 0 || !pendingLaunchAcquisitions.isEmpty) }
+        didSet { publishPendingWork() }
     }
     private var activeProcessOperations = 0 {
-        didSet { statusItemController.setIngressPending(libraryLaunchInProgress || !queuedLaunches.isEmpty || activeProcessOperations > 0 || !pendingLaunchAcquisitions.isEmpty) }
+        didSet { publishPendingWork() }
     }
     private var pendingLaunchAcquisitions = Set<String>() {
-        didSet { statusItemController.setIngressPending(libraryLaunchInProgress || !queuedLaunches.isEmpty || activeProcessOperations > 0 || !pendingLaunchAcquisitions.isEmpty) }
+        didSet { publishPendingWork() }
     }
     private var documentLaunchRequested = false
     private var setupPanel: CyderSetupPanel?
@@ -282,7 +285,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         }
         controller.onLifecycleIdle = { [weak self] in
             guard let self, self.isPrimaryInstance, !self.readOnlyMode, self.didFinishLaunch, self.instanceReady,
-                  !self.openingGameLibrary, !self.libraryLaunchInProgress, self.queuedLaunches.isEmpty, self.activeProcessOperations == 0, self.pendingLaunchAcquisitions.isEmpty,
+                  !self.openingGameLibrary, !self.libraryLaunchInProgress, self.queuedLaunches.isEmpty, self.activeProcessOperations == 0, self.pendingLaunchAcquisitions.isEmpty, self.openLaunchDialogs == 0,
                   !self.environmentPreparationInProgress,
                   self.existingSettingsController?.window?.isVisible != true,
                   self.existingUnavailableController?.window?.isVisible != true,
@@ -2717,8 +2720,14 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     /// preparation and the environment lock (all delivered on .main) stopped,
     /// and every launch made meanwhile ran in a burst once it closed. A
     /// run-loop block keeps the main queue running under the dialog.
+    /// The dialog counts as work until it closes: a failed launch leaves nothing
+    /// else pending, and the idle check would quit Cyder underneath it.
     private func presentLaunchDialog(_ present: @escaping () -> Void) {
-        RunLoop.main.perform(inModes: [.common], block: present)
+        openLaunchDialogs += 1
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            present()
+            self?.openLaunchDialogs -= 1
+        }
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
@@ -3291,13 +3300,15 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     @available(macOS 11.0, *)
     private func enqueueOrLaunchURIs(_ uris: [String], authorization: CyderRequestRegistry.Record? = nil) {
         guard !uris.isEmpty, !quitTransaction else { return }
+        // Before the asynchronous submit: until the request comes back nothing
+        // is queued, and the idle check would quit a Cyder the link started.
+        presentExternalLaunchStarting()
         guard let authorization else {
             instanceCoordinator.submit(.init(files: [], arguments: nil, urls: uris, showUI: false)) { [weak self] accepted in
                 if !accepted { self?.presentLaunchAcceptanceFailure() }
             }
             return
         }
-        presentExternalLaunchStarting()
         for uri in uris {
             prepareQueuedLaunch(QueuedLaunch(executable: uri, arguments: nil, isURI: true, authorization: authorization))
         }
@@ -3324,6 +3335,11 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         guard !environmentPreparationInProgress else { return }
         launchPanelOwner = nil
         showSetup("正在啟動程式…", passive: true)
+    }
+
+    private func publishPendingWork() {
+        statusItemController.setIngressPending(libraryLaunchInProgress || !queuedLaunches.isEmpty
+            || activeProcessOperations > 0 || !pendingLaunchAcquisitions.isEmpty || openLaunchDialogs > 0)
     }
 
     private func launchModeDetail() -> String {
