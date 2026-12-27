@@ -7,7 +7,15 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
 
 ## [Unreleased]
 
+### Changed
+- Cyder.app no longer declares `gamaniagames://`. When gamania Games Manager is installed in Cyder,
+  Cyder offers to create a "gamania Games Manager" app in `~/Applications/Cyder` that opens those
+  links. The app is removed when Games Manager is. Players who used the link in an earlier version
+  are asked once after updating (#62).
+
 ### Fixed
+- The question about web launch appears again after gamania Games Manager is installed; since 0.14.0
+  it never did.
 - A `gamaniagames://` link opened while Cyder is closed no longer makes Cyder quit without a message.
 - A launch error shown when Cyder was started only for that launch stays open until it is closed.
 

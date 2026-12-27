@@ -43,8 +43,10 @@ assert_contains "$build_script" '<key>LSArchitecturePriority</key>' \
 assert_contains "$build_script" '<string>arm64</string>
     <string>x86_64</string>' \
   "LSArchitecturePriority must list arm64 before x86_64"
-assert_contains "$build_script" '<string>gamaniagames</string>' \
-  "Info.plist must declare gamaniagames url scheme"
+assert_not_contains "$build_script" 'CFBundleURLTypes' \
+  "Cyder.app must not declare a link; the generated Games Manager app does"
+assert_contains "$build_script" 'tools/link-app/CyderLinkApp' \
+  "Cyder.app must bundle the link helper of the generated Games Manager app"
 assert_contains "$build_script" 'cyder_uri_handler.swift' \
   "CyderSwift build must include the uri handler module"
 assert_contains "$build_script" '<key>UTImportedTypeDeclarations</key>' \

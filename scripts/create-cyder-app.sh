@@ -377,6 +377,17 @@ if swiftc "$SWIFT_OPTIMIZATION" -sdk "$SWIFT_SDK" -module-cache-path "$SWIFT_MOD
   && swiftc "$SWIFT_OPTIMIZATION" -sdk "$SWIFT_SDK" -module-cache-path "$SWIFT_MODULE_CACHE" -target x86_64-apple-macosx11.0 -o "$SWIFT_BUILD_DIR/Cyder-x86_64" "${SWIFT_SOURCES[@]}" \
   && lipo -create "$SWIFT_BUILD_DIR/Cyder-arm64" "$SWIFT_BUILD_DIR/Cyder-x86_64" -output "$MACOS/CyderSwift"; then
   chmod +x "$MACOS/CyderSwift"
+  # The generated gamania Games Manager.app runs a copy of this helper; it, not
+  # Cyder.app, declares gamaniagames:// (cyder-create-mac-launcher.sh).
+  # The braces in ${SCRIPT_DIR} matter: tests collect the app's Swift files from
+  # this script by the unbraced form, and this one has its own main.
+  for arch in arm64 x86_64; do
+    swiftc "$SWIFT_OPTIMIZATION" -sdk "$SWIFT_SDK" -module-cache-path "$SWIFT_MODULE_CACHE" -target "$arch-apple-macosx11.0" \
+      -o "$SWIFT_BUILD_DIR/link-app-$arch" "${SCRIPT_DIR}/cyder_link_app.swift"
+  done
+  mkdir -p "$RES/tools/link-app"
+  lipo -create "$SWIFT_BUILD_DIR/link-app-arm64" "$SWIFT_BUILD_DIR/link-app-x86_64" -output "$RES/tools/link-app/CyderLinkApp"
+  chmod +x "$RES/tools/link-app/CyderLinkApp"
   rm -rf "$SWIFT_BUILD_DIR"
   echo "==> Compiled universal native CyderSwift (macOS 11+ UI)"
 else
@@ -561,19 +572,6 @@ cat > "$CONTENTS/Info.plist" <<PLIST
       <array>
         <string>reg</string>
       </array>
-    </dict>
-  </array>
-  <key>CFBundleURLTypes</key>
-  <array>
-    <dict>
-      <key>CFBundleURLName</key>
-      <string>gamania Games Manager Protocol</string>
-      <key>CFBundleURLSchemes</key>
-      <array>
-        <string>gamaniagames</string>
-      </array>
-      <key>CFBundleTypeRole</key>
-      <string>Viewer</string>
     </dict>
   </array>
   <key>UTImportedTypeDeclarations</key>

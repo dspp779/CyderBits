@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Create a thin macOS .app that launches a Windows EXE through Cyder.app.
 # Does not embed Wine; the wrapper exits immediately after handing off to Cyder.
+# With --url-scheme the app also declares that link. macOS never passes a link to
+# a shell script, so such an app uses the prebuilt native --link-stub instead.
 set -euo pipefail
 
 usage() {
-  echo "Usage: cyder-create-mac-launcher.sh --exe UNIX.exe --cyder-app Cyder.app --output Game.app [--name NAME] [--icon-png icon.png] [--bundle-id ID]" >&2
+  echo "Usage: cyder-create-mac-launcher.sh --exe UNIX.exe --cyder-app Cyder.app --output Game.app [--name NAME] [--icon-png icon.png] [--bundle-id ID] [--url-scheme SCHEME --link-stub STUB --prefix DIR [--program UNIX.exe]]" >&2
   exit 1
 }
 
@@ -14,6 +16,10 @@ OUTPUT=""
 NAME=""
 ICON_PNG=""
 BUNDLE_ID="local.cyder.launcher"
+URL_SCHEME=""
+LINK_STUB=""
+PROGRAM=""
+PREFIX=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -23,6 +29,10 @@ while [[ $# -gt 0 ]]; do
     --name) NAME="${2:-}"; shift 2 ;;
     --icon-png) ICON_PNG="${2:-}"; shift 2 ;;
     --bundle-id) BUNDLE_ID="${2:-}"; shift 2 ;;
+    --url-scheme) URL_SCHEME="${2:-}"; shift 2 ;;
+    --link-stub) LINK_STUB="${2:-}"; shift 2 ;;
+    --program) PROGRAM="${2:-}"; shift 2 ;;
+    --prefix) PREFIX="${2:-}"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -36,6 +46,10 @@ done
   exit 1
 }
 [[ -n "$OUTPUT" ]] || usage
+if [[ -n "$URL_SCHEME" ]]; then
+  [[ "$URL_SCHEME" =~ ^[a-z][a-z0-9+.-]*$ ]] || { echo "Invalid --url-scheme" >&2; exit 1; }
+  [[ -f "$LINK_STUB" ]] || { echo "Missing --link-stub" >&2; exit 1; }
+fi
 
 EXE="$(cd "$(dirname "$EXE")" && pwd)/$(basename "$EXE")"
 CYDER_APP="$(cd "$CYDER_APP" && pwd)"
@@ -68,6 +82,10 @@ plist_escape() {
 NAME_PLIST="$(plist_escape "$NAME")"
 BUNDLE_ID_PLIST="$(plist_escape "$BUNDLE_ID")"
 
+if [[ -n "$URL_SCHEME" ]]; then
+  # -X: a quarantine flag copied from a downloaded Cyder.app would block the app.
+  cp -X "$LINK_STUB" "$MACOS/CyderGame"
+else
 cat >"$MACOS/CyderGame" <<EOF
 #!/bin/bash
 set -euo pipefail
@@ -118,6 +136,7 @@ Cyder：\$CYDER_APP
   exit 1
 fi
 EOF
+fi
 chmod +x "$MACOS/CyderGame"
 
 # Icon: prefer the cached PE extract (--icon-png). If the game library has not
@@ -160,6 +179,30 @@ if [[ "$HAS_ICON" -eq 1 ]]; then
 '
 fi
 
+LINK_KEYS=""
+if [[ -n "$URL_SCHEME" ]]; then
+  LINK_KEYS="  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>$NAME_PLIST</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>$URL_SCHEME</string>
+      </array>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+    </dict>
+  </array>
+  <key>CyderAppPath</key>
+  <string>$(plist_escape "$CYDER_APP")</string>
+  <key>CyderPrefixPath</key>
+  <string>$(plist_escape "$PREFIX")</string>
+  <key>CyderProgramPath</key>
+  <string>$(plist_escape "$PROGRAM")</string>
+"
+fi
+
 cat >"$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -175,7 +218,7 @@ cat >"$CONTENTS/Info.plist" <<EOF
   <string>6.0</string>
   <key>CFBundleName</key>
   <string>$NAME_PLIST</string>
-${ICON_KEYS}  <key>CFBundlePackageType</key>
+${ICON_KEYS}${LINK_KEYS}  <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
   <string>1.0</string>

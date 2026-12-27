@@ -733,6 +733,7 @@ final class CyderStatusItemController: NSObject, NSMenuDelegate {
         guard let session = sessions.removeValue(forKey: id) else { return }
         sessionVersions.removeValue(forKey: id)
         cancelOrphanedProcessSources(removed: session)
+        onSessionEnded?(session.prefix)
         refresh()
         finishIfEmpty(hadSessions: true)
     }

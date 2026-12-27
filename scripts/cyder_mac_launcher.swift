@@ -77,7 +77,16 @@ enum CyderMacLauncherInstaller {
     ) {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try installOnWorker(game: game, cyderApp: cyderApp) }
-            DispatchQueue.main.async { completion(result) }
+            DispatchQueue.main.async {
+                completion(result)
+                // Take the link over only from nobody or an old Cyder; another
+                // app keeps it until the user enables it in settings.
+                if #available(macOS 11.0, *), case .success(let url) = result,
+                   url == CyderURIHandlerManager.shared.linkAppURL,
+                   CyderURIHandlerManager.shared.otherHandlerName() == nil {
+                    CyderURIHandlerManager.shared.makeLinkAppDefault { _ in }
+                }
+            }
         }
     }
 
@@ -86,12 +95,13 @@ enum CyderMacLauncherInstaller {
         guard FileManager.default.fileExists(atPath: game.executablePath) else {
             throw CyderMacLauncherError.missingExecutable(game.executablePath)
         }
-        guard let resources = Bundle.main.resourceURL else {
-            throw CyderMacLauncherError.missingHelper
-        }
-        let helper = resources.appendingPathComponent("ogom-scripts/cyder-create-mac-launcher.sh")
-        guard FileManager.default.isExecutableFile(atPath: helper.path) else {
-            throw CyderMacLauncherError.missingHelper
+        // The Games Manager program gets the one app that opens gamaniagames://.
+        if #available(macOS 11.0, *), let resources = Bundle.main.resourcePath,
+           let record = CyderURIHandlerManager.shared.scan(prefix: CyderPaths.sharedBottle,
+               launcher: CyderLaunchContext.launcherPath(resourcePath: resources)),
+           CyderURIHandlerManager.isGamesManager(game.executablePath, record: record) {
+            return try CyderURIHandlerManager.shared.buildLinkApp(for: record, program: game.executablePath,
+                icon: iconPNG(for: game), cyderApp: cyderApp)
         }
         let destination = appURL(for: game)
         var arguments = [
@@ -102,6 +112,17 @@ enum CyderMacLauncherInstaller {
             "--bundle-id", "local.cyder.launcher.\(game.id)",
         ]
         if let icon = iconPNG(for: game) { arguments.append(contentsOf: ["--icon-png", icon.path]) }
+        try runHelper(arguments: arguments)
+        registerWithLaunchServices(destination)
+        return destination
+    }
+
+    /// Runs the bundled generator. Blocks; call it off the main thread.
+    static func runHelper(arguments: [String], resources: URL? = Bundle.main.resourceURL) throws {
+        guard let helper = resources?.appendingPathComponent("ogom-scripts/cyder-create-mac-launcher.sh"),
+              FileManager.default.isExecutableFile(atPath: helper.path) else {
+            throw CyderMacLauncherError.missingHelper
+        }
         let process = Process()
         process.executableURL = helper
         process.arguments = arguments
@@ -126,11 +147,9 @@ enum CyderMacLauncherInstaller {
                 + (tail.isEmpty ? "exit \(process.terminationStatus)" : tail)
             throw CyderMacLauncherError.scriptFailed(detail)
         }
-        registerWithLaunchServices(destination)
-        return destination
     }
 
-    private static func registerWithLaunchServices(_ appURL: URL) {
+    static func registerWithLaunchServices(_ appURL: URL) {
         LSRegisterURL(appURL as CFURL, true)
     }
 }

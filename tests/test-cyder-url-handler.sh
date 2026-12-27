@@ -37,8 +37,10 @@ assert_contains "$SETTINGS" 'URI 協定' "settings must include uri handler tab"
 assert_contains "$SETTINGS" '@objc private func rescanURIHandlers()' "settings must keep a manual URI rescan action"
 assert_contains "$SETTINGS" 'uriHandlerTable' "settings must list uri handlers in a table"
 assert_contains "$URI_SWIFT" 'scanAsync' "uri handler scan must support async settings refresh"
-assert_contains "$BUILD" 'gamaniagames' "app payload must declare gamaniagames url scheme"
 assert_contains "$BUILD" 'cyder_uri_handler.swift' "app build must compile uri handler module"
+
+assert_contains "$(cat "$ROOT/scripts/cyder_status_item.swift")" 'onSessionEnded?(session.prefix)' \
+  "a finished session must trigger the Games Manager check (the hook was once left uncalled)"
 
 # A link that starts Cyder is accepted asynchronously. Until the request comes
 # back nothing is queued, so the idle check (onLifecycleIdle) quit Cyder without
