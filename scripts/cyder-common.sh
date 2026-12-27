@@ -2971,6 +2971,7 @@ cyder_load_game_settings() {
   local profile_id game_json launch_request="${CYDER_TEST_SETTINGS_REQUEST:-}"
   CYDER_GAME_ARGUMENTS=()
   CYDER_GAME_SETTINGS_FOUND=0
+  cyder_clear_wined3d_renderer
 
   [[ -x "$profile_script" ]] || return 0
   profile_id="$(bash "$profile_script" id "$exe" 2>/dev/null)" || return 0
@@ -3032,6 +3033,7 @@ cyder_load_game_settings() {
               esac
               ;;
             fontSmoothing) case "$value" in off|grayscale|cleartype-rgb|cleartype-bgr) export CYDER_FONT_SMOOTHING="$value" ;; esac ;;
+            wined3dRenderer) case "$value" in gdi) CYDER_GAME_WINED3D_RENDERER=gdi ;; esac ;;
             powerMode) case "$value" in standard) export CYDER_POWER_MODE=normal ;; energySaving) export CYDER_POWER_MODE=background ;; esac ;;
             graphicsBackend)
               cyder_apply_graphics_preference "$value" "$engine_root"
@@ -3054,7 +3056,7 @@ cyder_load_game_settings() {
       esac
     done < <(/usr/bin/ruby -rjson -e '
       rule = JSON.parse(STDIN.read)
-      %w[msync esync scrolling retinaMode dpi fontMingLiuTarget fontSongtiTarget fontPreset fontSmoothing powerMode graphicsBackend dxvkFrameRate].each do |key|
+      %w[msync esync scrolling retinaMode dpi fontMingLiuTarget fontSongtiTarget fontPreset fontSmoothing powerMode graphicsBackend wined3dRenderer dxvkFrameRate].each do |key|
         puts "setting\t#{key}\t#{rule[key]}" if rule.key?(key) && !rule[key].nil?
       end
       (rule["environment"] || {}).each { |key, value| puts "environment\t#{key}\t#{value}" }
@@ -3072,7 +3074,34 @@ cyder_load_game_settings() {
     case "$value" in true) export CYDER_RETINA_MODE=1 ;; false) export CYDER_RETINA_MODE=0 ;; esac
     value="$(/usr/bin/plutil -extract dpi raw -o - - 2>/dev/null <<<"$game_json" || true)"
     [[ "$value" =~ ^[0-9]+$ ]] && (( value >= 72 && value <= 480 )) && export CYDER_DPI="$value" || true
+    value="$(/usr/bin/plutil -extract wined3dRenderer raw -o - - 2>/dev/null <<<"$game_json" || true)"
+    case "$value" in gdi) CYDER_GAME_WINED3D_RENDERER=gdi ;; esac
   fi
+}
+
+# Per-game WineD3D renderer. "gdi" is WineD3D's no3d adapter: it draws
+# DirectDraw on the CPU and turns 3D off, so it is never a global setting.
+# CompatDB's wined3d_renderer is ignored by the engine; WINE_D3D_CONFIG is not.
+cyder_clear_wined3d_renderer() {
+  if [[ "${CYDER_WINED3D_ENV_APPLIED:-0}" == 1 ]]; then unset WINE_D3D_CONFIG; fi
+  CYDER_WINED3D_ENV_APPLIED=0
+  CYDER_GAME_WINED3D_RENDERER=""
+}
+
+# Print the WINE_D3D_CONFIG the option asks for, or nothing. cnc-ddraw does
+# not draw through WineD3D, and a WINE_D3D_CONFIG set by the user wins.
+cyder_wined3d_renderer_config() {
+  [[ "${CYDER_GAME_WINED3D_RENDERER:-}" == gdi ]] || return 0
+  [[ "${CYDER_CNC_GAME_ACTIVE:-0}" != 1 && -z "${WINE_D3D_CONFIG:-}" ]] || return 0
+  printf 'renderer=gdi\n'
+}
+
+cyder_apply_wined3d_renderer() {
+  local config
+  config="$(cyder_wined3d_renderer_config)"
+  [[ -n "$config" ]] || return 0
+  export WINE_D3D_CONFIG="$config"
+  CYDER_WINED3D_ENV_APPLIED=1
 }
 
 # External DirectDraw is per-launch only. Never expose it to prefix helpers or
@@ -3197,6 +3226,7 @@ cyder_prepare_installer_launch_settings() {
   local engine_root="$2"
   local prefix="$3"
   cyder_clear_cnc_game_environment
+  cyder_clear_wined3d_renderer
   cyder_load_saved_settings || return $?
   cyder_apply_user_settings "$wine_bin" "$engine_root" "$prefix" || return $?
 }
@@ -3999,6 +4029,7 @@ cyder_run_wine_exe() {
       return 0
     fi
     if [[ "$target_kind" == exe ]]; then cyder_apply_cnc_game_environment || return $?; fi
+    cyder_apply_wined3d_renderer
     # Only the final game call consumes the owner's one-use native handoff.
     # Prefix preparation and standalone CLI calls keep their existing paths.
     export CYDER_EXECUTION_FINAL=1
@@ -4069,7 +4100,7 @@ cyder_run_wine_exe() {
   {
     local taskpolicy_bin=""
     taskpolicy_bin="$(cyder_find_taskpolicy || true)"
-    local cmd_line=""
+    local cmd_line="" wined3d_config=""
     if [[ "$target_kind" == "msi" ]]; then
       if [[ "${CYDER_POWER_MODE:-normal}" == background && -n "$taskpolicy_bin" ]]; then
         cmd_line="$taskpolicy_bin -c background /usr/bin/arch -x86_64 $wine_bin msiexec /i $exe $game_args_text"
@@ -4159,6 +4190,8 @@ cyder_run_wine_exe() {
     echo "  CYDER_WINE_DIAGNOSTICS=$wine_diagnostics"
     echo "  DXVK_FRAME_RATE=${DXVK_FRAME_RATE:-<unset>}"
     echo "  DXMT_CONFIG=${DXMT_CONFIG:-<unset>}"
+    wined3d_config="${WINE_D3D_CONFIG:-$(cyder_wined3d_renderer_config)}"
+    echo "  WINE_D3D_CONFIG=${wined3d_config:-<unset>}"
     echo "  DXVK_HUD=${DXVK_HUD:-<unset>}"
     echo "  MTL_HUD_ENABLED=${MTL_HUD_ENABLED:-<unset>}"
     echo "  MVK_CONFIG_USE_MTLHEAP=${MVK_CONFIG_USE_MTLHEAP:-<unset>}"

@@ -876,6 +876,8 @@ private final class CyderDirectDrawOptions: NSObject {
     var onBusy: ((Bool) -> Void)?
     var canMutate: (() -> Bool)?
     var selectedBackend: (() -> CyderGraphicsBackend?)?
+    /// Called whenever `active` may have changed.
+    var onStateChange: (() -> Void)?
     private let executable: URL
     private var mode = ""
     private var legacyMode = ""
@@ -930,7 +932,7 @@ private final class CyderDirectDrawOptions: NSObject {
     var controls: [NSView] { [toggle, detail, filter, frameRate, explanation, repair, refresh] }
 
     /// cnc-ddraw (or a legacy DLL install) is active for this game.
-    private var active: Bool { mode == "on" || (mode == "legacy" && ["on", "outdated"].contains(legacyMode)) }
+    var active: Bool { mode == "on" || (mode == "legacy" && ["on", "outdated"].contains(legacyMode)) }
 
     private func setControlsEnabled(_ enabled: Bool) {
         let known = enabled && (mode == "on" || mode == "off" || mode == "legacy")
@@ -940,6 +942,7 @@ private final class CyderDirectDrawOptions: NSObject {
         filter.isEnabled = enabled && mode == "on"
         frameRate.isEnabled = enabled && mode == "on"
         repair.isEnabled = enabled
+        onStateChange?()
     }
 
     private func update(_ state: [String: Any]) {
@@ -1102,6 +1105,9 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
     private let customizeFonts = NSSwitch()
     private let retina = NSSwitch()
     private let graphicsBackend = NSPopUpButton()
+    private let wined3dRenderer = NSPopUpButton()
+    private let wined3dRendererNote = NSTextField(wrappingLabelWithString: "")
+    private var controlsEnabled = false
     private let fontMingLiu = NSPopUpButton()
     private let fontSongti = NSPopUpButton()
     private let smoothing = NSPopUpButton()
@@ -1204,6 +1210,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         // Checked = force Retina + 192 DPI; unchecked = follow global preferences.
         retina.state = rule?.retinaMode == true ? .on : .off
         graphicsBackend.selectItem(at: graphicsBackendIndex(rule?.graphicsBackend))
+        wined3dRenderer.selectItem(at: CyderWined3dRenderer.menuIndex(rule?.wined3dRenderer))
         scrolling.selectItem(at: rule?.scrolling.map { $0.menuIndex + 1 } ?? 0)
         refreshGraphicsControls()
         fontMingLiu.selectItem(at: cyderFontTargetIndex(mingLiuValue))
@@ -1279,6 +1286,10 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         updateDxmtMenuItemAvailability()
         graphicsBackend.target = self
         graphicsBackend.action = #selector(graphicsBackendChanged)
+        wined3dRenderer.identifier = NSUserInterfaceItemIdentifier("game-settings-wined3d-renderer")
+        wined3dRenderer.addItems(withTitles: CyderWined3dRenderer.gameTitles)
+        wined3dRendererNote.font = CyderDesign.Font.caption
+        wined3dRendererNote.textColor = .secondaryLabelColor
         for popup in [fontMingLiu, fontSongti] {
             popup.addItems(withTitles: cyderFontTargetTitles)
         }
@@ -1307,6 +1318,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
             guard let self, self.settingsReady else { return nil }
             return self.graphicsBackendOverride ?? self.settingsValue.graphicsBackend
         }
+        directDraw.onStateChange = { [weak self] in self?.refreshWined3dRenderer() }
         directDraw.onBusy = { [weak self] busy in
             guard let self else { return }
             self.launchButton.isEnabled = !busy && self.executableAvailable
@@ -1446,6 +1458,8 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         let displayRows: [NSView] = [
             row("高解析度", retina, detail: "開啟時強制 Retina Mode 與 192 DPI；關閉則跟隨偏好設定。"),
             row("圖形轉譯", graphicsBackend, detail: "選「跟隨全域」會使用 Cyder 偏好設定的圖形後端。"),
+            row("WineD3D 繪圖方式", wined3dRenderer, detailLabel: wined3dRendererNote,
+                information: "只影響由 WineD3D 繪圖的遊戲，例如 DirectDraw 老遊戲。GDI 可降低 CPU 用量與耗電，但會停用 WineD3D 的 3D，3D 遊戲請用 OpenGL。放大時的鋸齒不會改變；要平滑放大請用下方的 cnc-ddraw。環境變數已填 WINE_D3D_CONFIG 時，以環境變數為準。下次啟動遊戲時生效。"),
         ]
         // DirectDraw: the toggle's row carries the live status; the last row
         // explains conflicts or failures and holds repair / re-check.
@@ -1649,7 +1663,18 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         return scroll
     }
 
+    /// cnc-ddraw replaces the DirectDraw that WineD3D would draw, so the
+    /// choice is kept but locked while cnc-ddraw is on.
+    private func refreshWined3dRenderer() {
+        wined3dRenderer.isEnabled = controlsEnabled && !directDraw.active
+        wined3dRendererNote.stringValue = directDraw.active
+            ? "已啟用 cnc-ddraw，此設定不會生效。"
+            : "GDI 可降低 CPU 用量與耗電，但不支援 3D。"
+    }
+
     private func setControlsEnabled(_ enabled: Bool) {
+        controlsEnabled = enabled
+        refreshWined3dRenderer()
         [customizeFonts, retina, graphicsBackend, fontMingLiu, fontSongti, smoothing, scrolling].forEach {
             $0.isEnabled = enabled
         }
@@ -1738,6 +1763,7 @@ final class CyderGameSettingsWindowController: NSWindowController, NSWindowDeleg
         }
         rule.scrolling = CyderScrolling.gameSelection(scrolling.indexOfSelectedItem)
         rule.graphicsBackend = graphicsBackendOverride
+        rule.wined3dRenderer = CyderWined3dRenderer.gameSelection(wined3dRenderer.indexOfSelectedItem)
         rule.dxvkFrameRate = nil
         rule.environment = parseEnvironment(environment.string)
         // Newlines in the multiline field are treated as whitespace separators.

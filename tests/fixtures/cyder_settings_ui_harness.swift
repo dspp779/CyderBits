@@ -180,6 +180,10 @@ let saveButton = gameControls.first { $0.identifier?.rawValue == "game-settings-
 let gameRetina = gameControls.first { $0.identifier?.rawValue == "game-settings-retina" } as! NSSwitch
 let gameScrolling = gameControls.first { $0.identifier?.rawValue == "game-settings-scrolling" } as! NSPopUpButton
 check(gameScrolling.itemTitles == CyderScrolling.gameTitles)
+let gameRenderer = gameControls.first { $0.identifier?.rawValue == "game-settings-wined3d-renderer" } as! NSPopUpButton
+check(gameRenderer.itemTitles == CyderWined3dRenderer.gameTitles && gameRenderer.indexOfSelectedItem == 0,
+      "WineD3D renderer must default to OpenGL")
+check(gameRenderer.isDescendant(of: gameControls.first { $0.identifier?.rawValue == "game-settings-page-顯示" }!))
 pump { saveButton.isEnabled && gameRetina.isEnabled }
 check(gameControls.contains { ($0 as? NSTextField)?.stringValue.contains("同一 prefix 內同名 EXE") == true })
 // Header and page switcher: pages stay in the view tree, one is shown;
@@ -233,6 +237,7 @@ options.onSettingsChanged = { savedEvents += 1 }
 gameRetina.state = .on
 check(gameScrolling.indexOfSelectedItem == 0)
 gameScrolling.selectItem(at: 2)
+gameRenderer.selectItem(at: 1)
 saveButton.performClick(nil)
 pump { savedEvents == 1 }
 let perGame = try CyderSettingsStore.readValidated(at: settingsURL)
@@ -240,6 +245,7 @@ check(perGame.perProfile[game.id]?.retinaMode == true && !perGame.retinaMode,
              "game edit lost global preferences")
 check(perGame.perProfile[game.id]?.scrolling == .traditional && perGame.scrolling == .traditional,
       "per-game scrolling edit lost global preferences")
+check(perGame.perProfile[game.id]?.wined3dRenderer == .gdi, "GDI choice not saved")
 // Re-open and verify the saved menu selection, then exercise every choice
 // through the actual Apply action without starting Wine.
 for (index, expected): (Int, CyderScrolling?) in [(3, .precise), (1, .unmanaged), (0, nil)] {
@@ -250,11 +256,15 @@ for (index, expected): (Int, CyderScrolling?) in [(3, .precise), (1, .unmanaged)
     let apply = reopenedViews.first { $0.identifier?.rawValue == "game-settings-save" } as! NSButton
     pump { apply.isEnabled && popup.isEnabled }
     if index == 3 { check(popup.indexOfSelectedItem == 2, "persisted scrolling choice not loaded") }
+    let renderer = reopenedViews.first { $0.identifier?.rawValue == "game-settings-wined3d-renderer" } as! NSPopUpButton
+    check(renderer.indexOfSelectedItem == (index == 0 ? 0 : 1), "persisted WineD3D renderer not loaded")
+    if index == 1 { renderer.selectItem(at: 0) }
     var completed = false; reopened.onSettingsChanged = { completed = true }
     popup.selectItem(at: index); apply.performClick(nil)
     pump { completed }
     let persisted = try CyderSettingsStore.readValidated(at: settingsURL)
     check(persisted.perProfile[game.id]?.scrolling == expected)
+    check(persisted.perProfile[game.id]?.wined3dRenderer == (index == 3 ? .gdi : nil))
     reopened.close()
 }
 // A separate preferences view tests global scrolling changes while the

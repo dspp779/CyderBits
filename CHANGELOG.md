@@ -7,6 +7,10 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
 
 ## [Unreleased]
 
+### Added
+- Per-game WineD3D renderer in 遊戲選項 → 顯示: OpenGL (default) or GDI, which lowers CPU use and
+  power in 2D DirectDraw games but turns WineD3D's 3D off. Locked while cnc-ddraw is on (#15).
+
 ## [0.15.1] - 2026-12-09
 
 Engine `CX26.3.0-W11-Cyder014` (unchanged); requires macOS 12 or later.

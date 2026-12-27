@@ -25,6 +25,9 @@ setState("off")
 private let options = CyderDirectDrawOptions(executable: URL(fileURLWithPath: "/owned-fixture/game.exe"))
 options.canMutate = { true }
 options.selectedBackend = { .default }
+// The options window locks the WineD3D renderer from these reports.
+var reportedActive: Bool?
+options.onStateChange = { reportedActive = options.active }
 let controls = options.controls.flatMap(descendants)
 let rate = controls.first { $0.identifier?.rawValue == "game-cnc-frame-rate" } as! NSPopUpButton
 let filter = controls.first { $0.identifier?.rawValue == "game-cnc-filter" } as! NSPopUpButton
@@ -45,7 +48,9 @@ func flip(_ state: NSControl.StateValue, expectMode: String) {
     pump { ready() }
     check(savedState()["mode"] as? String == expectMode, "switch helper did not reach \(expectMode)")
 }
+check(reportedActive == false, "off state must report cnc-ddraw inactive")
 flip(.on, expectMode: "on")
+check(reportedActive == true, "enable must report cnc-ddraw active")
 check(toggle.state == .on && toggle.isEnabled && filter.isEnabled && rate.isEnabled, "confirmed enable must unlock the options")
 rate.selectItem(withTitle: "30")
 check(rate.sendAction(rate.action!, to: rate.target), "frame-rate selection target unavailable")
@@ -58,6 +63,7 @@ for (index, value) in [(1, "bicubic"), (2, "lanczos"), (3, "nearest"), (0, "bili
     check((savedState()["settings"] as? [String: Any])?["filter"] as? String == value, "filter \(value) not saved")
 }
 flip(.off, expectMode: "off")
+check(reportedActive == false, "disable must report cnc-ddraw inactive")
 check(toggle.state == .off && !filter.isEnabled && !rate.isEnabled, "disable must lock the options again")
 flip(.on, expectMode: "on"); flip(.off, expectMode: "off")
 
