@@ -40,6 +40,20 @@ assert_contains "$URI_SWIFT" 'scanAsync' "uri handler scan must support async se
 assert_contains "$BUILD" 'gamaniagames' "app payload must declare gamaniagames url scheme"
 assert_contains "$BUILD" 'cyder_uri_handler.swift' "app build must compile uri handler module"
 
+# A link that starts Cyder is accepted asynchronously. Until the request comes
+# back nothing is queued, so the idle check (onLifecycleIdle) quit Cyder without
+# a word unless the launch was already marked as started.
+python3 - "$ROOT/scripts/cyder_app_main.swift" <<'PY'
+import re, sys
+source = open(sys.argv[1]).read()
+match = re.search(r"    private func enqueueOrLaunchURIs\(.*?\n    }\n", source, re.S)
+if not match:
+    raise SystemExit("FAIL: enqueueOrLaunchURIs not found")
+body = match.group(0)
+if "presentExternalLaunchStarting()" not in body[:body.index("instanceCoordinator.submit(")]:
+    raise SystemExit("FAIL: a link must be marked as starting before it is submitted, or the idle check quits Cyder")
+PY
+
 output="$(bash "$ROOT/scripts/cyder_launcher.sh" --scan-uri-handlers "$FIXTURE" 2>/dev/null)"
 assert_contains "$output" '"status":"valid"' "fixture must scan as valid"
 assert_contains "$output" 'GGMWebStart.exe' "fixture must resolve ggm webstart exe"

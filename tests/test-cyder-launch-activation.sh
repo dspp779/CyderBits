@@ -131,7 +131,16 @@ assert "cyderIsDuplicateLaunch(key" in src, "queued requests are de-duplicated"
 # A dialog run inside a DispatchQueue.main block holds the main queue (request
 # delivery and the environment lock) until it closes; launch dialogs go
 # through a run-loop block instead.
-assert "RunLoop.main.perform(inModes: [.common], block: present)" in src
+dialog = re.search(r"    private func presentLaunchDialog\(.*?\n    }\n", src, re.S).group(0)
+assert "RunLoop.main.perform(inModes: [.common])" in dialog
+# A failed launch leaves nothing else pending: the open dialog itself must hold
+# off the idle check, or Cyder quits underneath it.
+opened, shown, closed = (dialog.index(x) for x in ("openLaunchDialogs += 1", "present()", "openLaunchDialogs -= 1"))
+assert opened < dialog.index("RunLoop.main.perform") < shown < closed, "a launch dialog is counted from request to close"
+idle = src[src.index("controller.onLifecycleIdle = "):]
+assert "self.openLaunchDialogs == 0" in idle[:idle.index("NSApp.terminate(nil)")], "an open launch dialog blocks the idle quit"
+publish = re.search(r"    private func publishPendingWork\(.*?\n    }\n", src, re.S).group(0)
+assert "openLaunchDialogs > 0" in publish, "closing the last dialog re-runs the idle check"
 for bad in ("case .failure(let failure):\n                    self.presentFailure(failure)",
             "= outcome { self.presentFailure(failure) }"):
     assert bad not in src, "launch failure shown inside a main-queue block: " + bad
