@@ -123,7 +123,12 @@ enum CyderPaths {
     static let iconExtractRoot: URL = support
         .appendingPathComponent("icon-extract", isDirectory: true)
     /// Default folder for thin game launchers (CrossOver-style subdirectory).
-    static let macLaunchersRoot: URL = home
-        .appendingPathComponent("Applications/Cyder", isDirectory: true)
+    /// `CYDER_MAC_LAUNCHERS_DIR` (absolute) keeps tests out of the real folder.
+    static let macLaunchersRoot: URL = {
+        if let override = ProcessInfo.processInfo.environment["CYDER_MAC_LAUNCHERS_DIR"], override.hasPrefix("/") {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return home.appendingPathComponent("Applications/Cyder", isDirectory: true)
+    }()
     static let bootstrapMarker = sharedBottle.appendingPathComponent(".cyder-bootstrap-v1")
 }

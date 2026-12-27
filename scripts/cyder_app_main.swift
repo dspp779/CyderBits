@@ -121,6 +121,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private var queuedLaunches: [QueuedLaunch] = [] {
         didSet { publishPendingWork() }
     }
+    private var linkAppWorkInProgress = false
     private var openLaunchDialogs = 0 {
         didSet { publishPendingWork() }
     }
@@ -340,14 +341,14 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             controller.onScanURIHandlers = { [weak self] completion in
                 self?.scanURIHandlersForSettings(completion: completion)
             }
-            controller.onEnableURIHandler = { [weak self] record in
-                self?.enableURIHandlerFromSettings(record: record) ?? false
+            controller.onEnableURIHandler = { [weak self] record, completion in
+                self?.enableLinkApp(record, completion: completion)
             }
-            controller.onDisableURIHandler = { [weak self] in
-                self?.disableURIHandlerFromSettings() ?? false
+            controller.onDisableURIHandler = {
+                CyderURIHandlerManager.shared.removeLinkApp()
             }
-            controller.onIsCyderURIHandlerDefault = {
-                CyderURIHandlerManager.shared.isCyderDefaultHandler()
+            controller.onIsLinkAppDefault = {
+                CyderURIHandlerManager.shared.isLinkAppDefault()
             }
         }
         controller.onClose = { [weak self] in
@@ -714,9 +715,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         )
         installMainMenu()
         didFinishLaunch = true
-        if #available(macOS 11.0, *) {
-            configureURIHandler()
-        }
         if ProcessInfo.processInfo.environment["CYDER_OPEN_FILES_SELF_TEST"] == "1" {
             CyderDiagnostics.shared.enter(.appStart, detail: "open-files-self-test")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -1245,6 +1243,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             settingsController.window?.orderOut(nil)
         }
         openingGameLibrary = false
+        if #available(macOS 11.0, *) { scanURIHandlersForSettings { _, _ in } }
     }
 
     private func launchGameFromLibrary(
@@ -2282,12 +2281,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             ))
         }
 
-        onMainThread {
-            if #available(macOS 11.0, *), let resourcePath = Bundle.main.resourcePath {
-                CyderURIHandlerManager.shared.beginWineSession(prefix: prefix,
-                    launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath))
-            }
-        }
         let observation = await observer.wait(duration: 30, signal: activationWaiter, onStarted: { deadline in
             lifecycleController.receiveLifecycleEvent(.observationStarted(stamp, launch: launchID, deadline: deadline))
         })
@@ -3266,35 +3259,73 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @available(macOS 11.0, *)
-    private func configureURIHandler() {
-        CyderURIHandlerManager.shared.setConsentHandler { [weak self] handler, completion in
-            DispatchQueue.main.async {
-                self?.presentURIHandlerConsent(handler: handler, completion: completion)
+    private func handleWineSessionEnded(prefix: URL) {
+        guard let resourcePath = Bundle.main.resourcePath,
+              prefix.standardizedFileURL.path == CyderPaths.sharedBottle.standardizedFileURL.path else { return }
+        // Pending until reviewed, or the idle check quits Cyder before the offer.
+        openLaunchDialogs += 1
+        CyderURIHandlerManager.shared.scanAsync(prefix: prefix,
+            launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath)) { [weak self] record in
+            self?.reviewLinkApp(record)
+            self?.openLaunchDialogs -= 1
+        }
+    }
+
+    /// Keeps the generated Games Manager app in step with the bottle's registry.
+    @available(macOS 11.0, *)
+    private func reviewLinkApp(_ record: CyderURIHandlerRecord?) {
+        guard !readOnlyMode, !quitTransaction, !linkAppWorkInProgress else { return }
+        let manager = CyderURIHandlerManager.shared
+        guard let record else { return }
+        switch manager.review(record) {
+        case .nothing, .removed: return
+        case .rebuild:
+            linkAppWorkInProgress = true
+            openLaunchDialogs += 1
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                _ = try? manager.buildLinkApp(for: record)
+                DispatchQueue.main.async { self?.linkAppWorkInProgress = false; self?.openLaunchDialogs -= 1 }
+            }
+        case .offer:
+            linkAppWorkInProgress = true
+            presentLaunchDialog { [weak self] in
+                guard let self else { return }
+                manager.markOffered(record)
+                let accepted = self.askToCreateLinkApp()
+                self.linkAppWorkInProgress = false
+                if accepted {
+                    self.enableLinkApp(record) { [weak self] _ in
+                        self?.existingSettingsController?.refreshURIHandlerCheckboxState()
+                    }
+                }
             }
         }
     }
 
     @available(macOS 11.0, *)
-    private func handleWineSessionEnded(prefix: URL) {
-        guard let resourcePath = Bundle.main.resourcePath else { return }
-        CyderURIHandlerManager.shared.wineSessionEnded(prefix: prefix,
-            launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath))
+    private func askToCreateLinkApp() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "要啟用 gamania Games Manager 的網頁啟動嗎？"
+        var text = "Cyder 會在「\((CyderPaths.macLaunchersRoot.path as NSString).abbreviatingWithTildeInPath)」建立「\(CyderURIHandlerManager.linkAppName)」，之後從遊戲網頁按下啟動時，會由它開啟 gamaniagames:// 連結。"
+        if let other = CyderURIHandlerManager.shared.otherHandlerName() {
+            text += "\n\n目前由「\(other)」開啟這種連結；啟用後會改由 gamania Games Manager 開啟。"
+        }
+        alert.informativeText = text + "\n\n之後可在 Cyder 設定 → URI 協定 變更。"
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "啟用")
+        alert.addButton(withTitle: "不要")
+        return runFrontmostAlert(alert, dockVisible: true) == .alertFirstButtonReturn
     }
 
+    /// Counts as pending work, so Cyder does not quit before the app exists.
     @available(macOS 11.0, *)
-    private func presentURIHandlerConsent(
-        handler: CyderURIHandlerRecord,
-        completion: @escaping (Bool) -> Void
-    ) {
-        let alert = NSAlert()
-        alert.messageText = "是否讓 Cyder 接收 gamaniagames:// ？"
-        alert.informativeText =
-            "Cyder 偵測到 gamania Games Manager 已註冊 gamaniagames://。\n是否讓 Cyder 接收此網址，並使用 \(handler.executableName) 啟動遊戲？"
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "允許並設為預設")
-        alert.addButton(withTitle: "不要")
-        let accepted = runFrontmostAlert(alert, dockVisible: true) == .alertFirstButtonReturn
-        completion(accepted)
+    private func enableLinkApp(_ record: CyderURIHandlerRecord, completion: @escaping (Bool) -> Void) {
+        openLaunchDialogs += 1
+        CyderURIHandlerManager.shared.enableLinkApp(for: record) { [weak self] error in
+            if let error { self?.showAlert("無法啟用網頁啟動", error.localizedDescription) }
+            completion(error == nil)
+            self?.openLaunchDialogs -= 1
+        }
     }
 
     @available(macOS 11.0, *)
@@ -3412,24 +3443,10 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         CyderURIHandlerManager.shared.scanAsync(
             prefix: CyderPaths.sharedBottle,
             launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath)
-        ) { record in
-            completion(record, CyderURIHandlerManager.shared.isCyderDefaultHandler())
+        ) { [weak self] record in
+            completion(record, CyderURIHandlerManager.shared.isLinkAppDefault())
+            self?.reviewLinkApp(record)
         }
-    }
-
-    @available(macOS 11.0, *)
-    private func enableURIHandlerFromSettings(record: CyderURIHandlerRecord) -> Bool {
-        guard record.isValid else { return false }
-        let ok = CyderURIHandlerManager.shared.enableCyderHandler(for: record)
-        if !ok {
-            showAlert("無法啟用 URI 協定", "macOS 未能將 Cyder 設為 gamaniagames:// 的預設處理程式。")
-        }
-        return ok
-    }
-
-    @available(macOS 11.0, *)
-    private func disableURIHandlerFromSettings() -> Bool {
-        CyderURIHandlerManager.shared.disableCyderHandler()
     }
 }
 

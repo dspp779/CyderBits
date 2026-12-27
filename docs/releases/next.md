@@ -155,6 +155,6 @@
 
 | 項目 | 內容 | 目前狀態 | 驗收 |
 |---|---|---|---|
-| G1 | 只有在 Cyder 裡安裝了 gamania Games Manager（GGM），macOS 才有 `gamaniagames://` 的處理程式：移除 Cyder.app 的固定宣告，改由「加入 macOS 應用程式」產生的 `.app` 宣告 | 未實作。2026-12-27 以測試用 App 確認：shell script 形式的 `.app`（現在產生的就是）收不到網址，需改用小型原生執行檔 | 沒有 GGM 時 macOS 不會啟動 Cyder；安裝並同意後可從網頁啟動 GGM；移除 GGM 後不再接管；從 0.15.1 更新的環境仍可使用 |
+| G1 | 只有在 Cyder 裡安裝了 gamania Games Manager（GGM），macOS 才有 `gamaniagames://` 的處理程式：移除 Cyder.app 的固定宣告，改由「加入 macOS 應用程式」產生的 `.app` 宣告 | 已實作，待以真正的 GGM 驗收。已在 macOS 27 以假的註冊資料與測試用 App 確認：詢問視窗、建立、設為預設、網址原樣交給 Cyder、移除。未測：安裝真正的 GGM、從 Beanfun 網頁登入啟動、從 0.15.1 更新 | 沒有 GGM 時 macOS 不會啟動 Cyder；安裝並同意後可從網頁啟動 GGM；移除 GGM 後不再接管；從 0.15.1 更新的環境仍可使用 |
 
 相關但未納入：[#50](https://github.com/dspp779/CyderBits/issues/50)（GGM 註冊的偵測與「註冊無效」的說明）。G1 要靠這個偵測才會動作，建議一起處理。

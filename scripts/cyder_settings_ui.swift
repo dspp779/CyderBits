@@ -413,9 +413,9 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     var onInspectComponents: (() -> Void)?
     var onCleanDebugLogs: (() -> Void)?
     var onScanURIHandlers: ((_ completion: @escaping (CyderURIHandlerRecord?, Bool) -> Void) -> Void)?
-    var onEnableURIHandler: ((_ record: CyderURIHandlerRecord) -> Bool)?
+    var onEnableURIHandler: ((_ record: CyderURIHandlerRecord, _ completion: @escaping (Bool) -> Void) -> Void)?
     var onDisableURIHandler: (() -> Bool)?
-    var onIsCyderURIHandlerDefault: (() -> Bool)?
+    var onIsLinkAppDefault: (() -> Bool)?
     var onSaveStarted: (() -> Void)?
     var onSaveFailed: (() -> Void)?
     var onClose: (() -> Void)?
@@ -496,7 +496,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private var uriHandlerScanGeneration = 0
     private struct CyderURIHandlerRow {
         let record: CyderURIHandlerRecord
-        var isCyderDefault: Bool
+        var isLinkAppDefault: Bool
     }
     private var uriHandlerRows: [CyderURIHandlerRow] = []
     private let uriHandlerTable = NSTableView()
@@ -1000,7 +1000,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         tableScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
         return page([
             section("gamaniagames://", [statusRow, tableRow], footer: [
-                note("當 gamania Games Manager 在 shared bottle 註冊 gamaniagames:// 後，Cyder 可代為啟動 GGMWebStart.exe。URI 會原樣傳入 Windows，不做 percent-decoding。"),
+                note("啟用後，Cyder 會在「應用程式／Cyder」建立「gamania Games Manager」，由它開啟網頁上的 gamaniagames:// 連結；取消啟用會移除它。Cyder 本身不會登記這種連結。"),
             ]),
         ])
     }
@@ -1028,21 +1028,21 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         uriHandlerTable.isEnabled = false
         uriHandlerRescanButton.isEnabled = false
 
-        onScanURIHandlers? { [weak self] record, isCyderDefault in
+        onScanURIHandlers? { [weak self] record, isLinkAppDefault in
             guard let self, generation == self.uriHandlerScanGeneration else { return }
-            self.applyURIHandlerScanResult(record: record, isCyderDefault: isCyderDefault)
+            self.applyURIHandlerScanResult(record: record, isLinkAppDefault: isLinkAppDefault)
         }
     }
 
     @available(macOS 11.0, *)
-    private func applyURIHandlerScanResult(record: CyderURIHandlerRecord?, isCyderDefault: Bool) {
+    private func applyURIHandlerScanResult(record: CyderURIHandlerRecord?, isLinkAppDefault: Bool) {
         uriHandlerProgress.stopAnimation(nil)
         uriHandlerProgress.isHidden = true
         uriHandlerTable.isEnabled = !environmentBusy
         uriHandlerRescanButton.isEnabled = !environmentBusy
 
-        if let record {
-            uriHandlerRows = [CyderURIHandlerRow(record: record, isCyderDefault: isCyderDefault)]
+        if let record, record.status != "missing" {
+            uriHandlerRows = [CyderURIHandlerRow(record: record, isLinkAppDefault: isLinkAppDefault)]
             uriHandlerStatusLabel.stringValue = record.isValid
                 ? "共 1 個 URI handler"
                 : "gamaniagames:// 註冊無效（\(record.status)）"
@@ -1054,10 +1054,10 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     @available(macOS 11.0, *)
-    private func refreshURIHandlerCheckboxState() {
-        let isDefault = onIsCyderURIHandlerDefault?() ?? false
+    func refreshURIHandlerCheckboxState() {
+        let isDefault = onIsLinkAppDefault?() ?? false
         guard !uriHandlerRows.isEmpty else { return }
-        uriHandlerRows[0].isCyderDefault = isDefault
+        uriHandlerRows[0].isLinkAppDefault = isDefault
         uriHandlerTable.reloadData()
     }
 
@@ -1080,7 +1080,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         case "version":
             return item.record.version.isEmpty ? "—" : item.record.version
         case "enabled":
-            return item.isCyderDefault
+            return item.isLinkAppDefault
         default:
             return nil
         }
@@ -1097,10 +1097,13 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
                 refreshURIHandlerCheckboxState()
                 return
             }
-            if onEnableURIHandler?(record) != true {
-                refreshURIHandlerCheckboxState()
-                return
+            uriHandlerTable.isEnabled = false
+            onEnableURIHandler?(record) { [weak self] _ in
+                guard let self else { return }
+                self.uriHandlerTable.isEnabled = !self.environmentBusy
+                self.refreshURIHandlerCheckboxState()
             }
+            return
         } else {
             _ = onDisableURIHandler?()
         }
@@ -1111,7 +1114,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     func tableView(_ tableView: NSTableView, shouldEdit tableColumn: NSTableColumn?, row: Int) -> Bool {
         guard !environmentBusy, tableColumn?.identifier.rawValue == "enabled", row < uriHandlerRows.count else { return false }
         let item = uriHandlerRows[row]
-        return item.record.isValid || item.isCyderDefault
+        return item.record.isValid || item.isLinkAppDefault
     }
 
     @available(macOS 11.0, *)
