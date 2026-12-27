@@ -128,9 +128,10 @@ user's go-ahead: it is a system setting.
 - `grep -cE 'diagnostic event=error' ~/Library/Application\ Support/Cyder/Logs/last-launch.log`
   should be 0. Read only `diagnostic event=` lines; the `cmd=` line holds the
   session token.
-- To close without the computer-use tools: `pkill -TERM -f 'MapleStory.exe'`
-  (or `Maplestory_Classic.exe`). Both games then exit cleanly with no
-  `wineserver` or `grap` processes left; check with `pgrep`.
+- Close the game normally, as in "Exit and clean up": the window's close
+  button, then the game's own confirm dialog. Do **not** `pkill` the game:
+  that also kills NGS (the anti-cheat) running in the background. Afterwards
+  check with `pgrep` that no `wineserver` or `grap` process is left.
 
 The launch links, the login page URL (`OTT:…`) and the game arguments carry
 sign-in tokens. Keep them out of replies, logs, commits and issues.
@@ -226,8 +227,15 @@ flicker. Cyder sets that default on Intel Macs
 
 ## Exit and clean up
 
-- Exit through the game's own exit dialog; take a screenshot before confirming.
-- If the game will not close, stop only the test session's server:
+- Exit the way a player does: click the window's close button (top left of
+  the title bar), then confirm the game's exit dialog. Take a screenshot
+  before each click. Without the computer-use tools, click with `gclick`
+  (window points including the title bar; check the target, then add `--click`):
+  `"$S/gclick" <pid> <window_id> MapleStory <x> <y>` (the title is
+  `新楓之谷：經典版` for the classic game).
+- Never end the game with `pkill`/`kill`: it also kills NGS, the anti-cheat
+  running in the background, instead of letting the game shut it down.
+- If the game will not close, say so, then stop only the test session's server:
   `WINEPREFIX=<prefix> <engine>/bin/wineserver -k`, with the same engine the game ran on,
   and only when nothing else uses that prefix.
 - Logs, traces and screenshots stay in `$TMPDIR` or `.local/`. Logs and screenshots
