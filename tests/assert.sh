@@ -41,3 +41,13 @@ assert_not_contains() {
     exit 1
   fi
 }
+
+# The app sends its output to its own log, so a failed check in a Swift test
+# program ends up there. Print it before the test folder is removed.
+show_app_log() {
+  local log
+  while IFS= read -r log; do
+    echo "--- end of $(basename "$log")" >&2
+    tail -n 15 "$log" >&2
+  done < <(find "$1/Logs" -type f -name '*.log' 2>/dev/null | sort | tail -n 2)
+}

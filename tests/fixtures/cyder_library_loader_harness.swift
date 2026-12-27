@@ -67,6 +67,7 @@ precondition(preserved == corrupt, "failed refresh overwrote corrupt history")
 production.quiesce()
 
 let app = NSApplication.shared
+quietWindows()
 app.setActivationPolicy(.accessory)
 final class Counter {
     let lock = NSLock(); var count = 0

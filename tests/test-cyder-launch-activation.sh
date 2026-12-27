@@ -149,20 +149,22 @@ PY
 
 # The mechanism itself: main-queue work runs under a dialog opened from a
 # run-loop block, and does not under one opened inside a main-queue block.
-cat >"$TMP/modal.swift" <<'SWIFT'
+mkdir -p "$TMP/modal-src"
+cat >"$TMP/modal-src/main.swift" <<'SWIFT'
 import Cocoa
+quietWindows()
 let inline = CommandLine.arguments[1] == "inline"
 signal(SIGALRM) { _ in print("blocked"); exit(0) }
 alarm(5)
 let app = NSApplication.shared; app.setActivationPolicy(.accessory)
 func show() {
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.3) { DispatchQueue.main.async { print("ran"); exit(0) } }
-    let alert = NSAlert(); alert.window.alphaValue = 0; _ = alert.runModal()
+    _ = NSAlert().runModal()
 }
 DispatchQueue.main.async { if inline { show() } else { RunLoop.main.perform(inModes: [.common]) { show() } } }
 app.run()
 SWIFT
-swiftc -module-cache-path "$TMP/mc" -o "$TMP/modal" "$TMP/modal.swift" 2>>"$TMP/build.log"
+swiftc -module-cache-path "$TMP/mc" -o "$TMP/modal" "$ROOT/tests/lib/quiet_windows.swift" "$TMP/modal-src/main.swift" 2>>"$TMP/build.log"
 assert_eq "$("$TMP/modal" perform)" ran "main-queue work runs under a dialog opened from a run-loop block"
 assert_eq "$("$TMP/modal" inline)" blocked "a dialog inside a main-queue block holds the main queue (why presentLaunchDialog exists)"
 

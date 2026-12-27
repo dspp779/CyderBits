@@ -28,6 +28,7 @@ bash tests/lib/typecheck-app.sh      # typecheck every app Swift source (~15 s)
 bash tests/run.sh --changed          # before a push: unpushed work only
 bash tests/run.sh --changed REF      # ... against another base
 bash tests/run.sh                    # whole suite: merges to main, releases
+bash tests/run.sh --jobs 1           # one test at a time (default: 4 side by side)
 bash tests/run.sh --list
 ```
 
@@ -42,8 +43,21 @@ When to run what:
 | Each edit | The test written for the change; after a Swift edit also `tests/lib/typecheck-app.sh`. If you changed wording, a constant or a menu's shape, grep `tests/` for short fragments of the old text | Seconds |
 | Same edit, only if cheap | `python3 tests/select-changed.py --files <files you edited>`: run the list when it is about ten tests or fewer, otherwise leave it for the push | Under a minute |
 | Before each push or PR | `bash tests/run.sh --changed` once, on the committed tree; note the commit it ran on. Skip it when only documentation changed | Minutes |
-| Merge to `main` | The whole suite | About 8 min |
+| Merge to `main` | The whole suite, once | About 3 min |
 | Release candidate | `CYDER_TEST_FULL_TIMING=1 bash tests/run.sh` on an idle Mac | About 12 min |
+
+When a test fails, do this once and then decide:
+
+1. Read its log. A Swift UI test prints the end of the app's log, where its
+   `FAIL` line is.
+2. Rerun that test alone, once. If it passes, load or something running on the
+   Mac (an open game) was the cause; say so.
+3. If it fails again, run it on the base commit, once. If the base fails the
+   same way, the change did not cause it: report it and carry on. Fixing it is
+   separate work, so do not look for its cause in the middle of a merge.
+
+Checks in the real app open real windows. Say so before starting them while
+someone is using the Mac, and do them in one go.
 
 Do not rerun `--changed` or the whole suite after each small edit: on a branch
 that touches the core Swift files it costs minutes each time and repeats work
@@ -54,8 +68,9 @@ base and selects every test whose text names one of them, by path or file name,
 or names a `scripts/` file that uses one (a launcher sourcing
 `cyder-common.sh`), plus the tests that run a selected test. Without `REF` the
 base is the branch's upstream, so only work not yet pushed is covered (a branch
-with no upstream uses `main`). Changed files include uncommitted and untracked
-ones. When a Swift file changed, the whole app is typechecked first instead of
+with no upstream uses `main`). Changed files include uncommitted ones, and
+untracked ones under `scripts/`, `tests/` and `config/`; a stray log elsewhere
+is ignored. When a Swift file changed, the whole app is typechecked first instead of
 running every app-build test; a Swift file no test names is covered by that
 typecheck. Documentation selects nothing; a change to the runner, or to another
 file no test names, runs everything. Word filters pick by test name only, so
@@ -66,7 +81,9 @@ The runner prints the number of tests and an estimate from earlier runs
 (600 s with `CYDER_TEST_FULL_TIMING=1`; `--timeout` overrides); the slowest
 normal test takes about a minute, so a hang no longer costs 15 minutes.
 
-The whole suite takes several minutes, so run it in the background. All
+The whole suite takes about three minutes: four tests run side by side, longest
+first, so a test must not depend on another. Release runs
+(`CYDER_TEST_FULL_TIMING=1`) use one lane because they measure real limits. All
 `swiftc` calls in a run share one module cache (`tests/lib/swiftc`, first on
 `PATH`), so SDK modules are built once instead of once per test.
 
@@ -76,7 +93,8 @@ checks (for `test-cyder-window-native`, menu or window code), run it alone with
 `CYDER_TEST_DESKTOP=1 bash tests/run.sh --timeout 120 window-native`, or report
 it as not verified. With `CYDER_TEST_FULL_TIMING=1` a skip is a failure, and timing
 tests wait out the real limits (the 120 s preparation deadline in
-`test-cyder-launch-preparation-budget`; 2 s otherwise).
+`test-cyder-launch-preparation-budget`; 2 s otherwise, and its 31 s child, 1.2 s
+otherwise).
 
 Prerequisites on the development Mac:
 
@@ -99,6 +117,11 @@ Writing tests:
 - Swift tests compile a subset of the app. When a source file is split, add the
   new file to every test that compiles its dependents (grep `tests/` for the
   old file name).
+- A Swift test that opens windows or alerts compiles `tests/lib/quiet_windows.swift`
+  and calls `quietWindows()` first. The windows work but are transparent and
+  never take the focus. `test-quiet-windows` fails when one is missing.
+- A test must not depend on what is installed on this Mac. Wait for the work
+  itself (`isBusy`), not for a value that may already be right.
 - Never show real UI or open real apps from a test. Stub `osascript` and `open`
   on `PATH` and assert on what they recorded. A real alert blocks the suite
   until someone dismisses it.

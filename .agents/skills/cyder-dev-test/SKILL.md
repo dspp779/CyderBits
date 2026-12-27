@@ -42,9 +42,11 @@ bash tests/run.sh --changed              # once, before a push or PR
    `CYDER_TEST_DESKTOP=1 bash tests/run.sh --timeout 120 window-native`, or
    report it as not verified. Grep `tests/` for tests that compile a file you
    split or renamed; a new file must be added to each of them.
-4. If a test fails: rerun it alone three times and read its assertion.
-   - Fails every time → a regression or a stale assertion. Fix it; do not call
-     it flaky.
+4. If a test fails: read its log, rerun it alone once, and if it fails again
+   run it on the base commit once.
+   - Base passes → a regression or a stale assertion. Fix it.
+   - Base fails the same way → not this change. Report it and carry on; do not
+     look for its cause in the middle of a merge.
    - `test-cyder-window-native` skips unless the Mac has been idle for 60 s;
      `test-cyder-launch-generation` depends on load and may fail while the
      Mac is busy.
@@ -52,8 +54,14 @@ bash tests/run.sh --changed              # once, before a push or PR
    (the 240 s limit now ends it).
    Stub `osascript` and `open` in that test; do not wait or click it away.
 
+6. Tell the user before opening the real app or real windows while they use the
+   Mac, and do those checks in one go.
+
 When writing tests:
 
+- A Swift test that opens windows or alerts compiles
+  `tests/lib/quiet_windows.swift` and calls `quietWindows()` first
+  (`test-quiet-windows` checks it).
 - Call Swift helpers from the main thread, as the app does. A harness that only
   used a background queue hid a main-thread crash (exit 133) that would have
   refused every MoltenVK switch in the shipped app.

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Darwin
 
+quietWindows()
 let env = ProcessInfo.processInfo.environment
 let mode = env["CYDER_FIXTURE_MODE"]!
 let output = URL(fileURLWithPath: env["CYDER_FIXTURE_OUTPUT"]!)

@@ -57,6 +57,7 @@ let settingsURL = root.appendingPathComponent("settings.json")
 let original = CyderSettings(fontMingLiuTarget: "songti")
 try JSONEncoder().encode(original).write(to: settingsURL)
 let app = NSApplication.shared
+quietWindows()
 app.setActivationPolicy(.accessory)
 let gate = DispatchSemaphore(value: 0), pendingSave = DispatchSemaphore(value: 0), secondPendingSave = DispatchSemaphore(value: 0), countLock = NSLock()
 var reads = 0
@@ -283,7 +284,9 @@ check(backendRadios[0].state == .on && backendRadios.dropFirst().allSatisfy { $0
 func reasonLabel(_ radio: NSButton) -> NSTextField { (radio.superview as! NSStackView).arrangedSubviews[2] as! NSTextField }
 scrollPreferences.runtimePresentationReader = { CyderSettingsPresentation() }
 scrollPreferences.environmentPreparationDidFinish()
-pump { !backendRadios[1].isEnabled && !backendRadios[3].isEnabled }
+// Wait for the refresh itself: without CrossOver both start out disabled, and a
+// second refresh asked for while the first still runs is dropped.
+pump { !scrollAccess.isBusy && !backendRadios[1].isEnabled && !backendRadios[3].isEnabled }
 check(!reasonLabel(backendRadios[1]).isHidden && reasonLabel(backendRadios[1]).stringValue.hasPrefix("不可用：")
       && (reasonLabel(backendRadios[1]).stringValue.contains("macOS 14+") || reasonLabel(backendRadios[1]).stringValue.contains("GPTK")),
       "unavailable D3DMetal does not show its reason: \(reasonLabel(backendRadios[1]).stringValue)")
@@ -292,7 +295,7 @@ check(reasonLabel(backendRadios[0]).isHidden && reasonLabel(backendRadios[4]).is
 var capable = CyderSettingsPresentation(); capable.hasD3DMetal = true; capable.hasDxvk = true
 scrollPreferences.runtimePresentationReader = { capable }
 scrollPreferences.environmentPreparationDidFinish()
-pump { backendRadios[3].isEnabled }
+pump { !scrollAccess.isBusy && backendRadios[3].isEnabled }
 check(reasonLabel(backendRadios[3]).isHidden, "available DXVK still shows a reason")
 if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 14 {
     check(backendRadios[1].isEnabled && reasonLabel(backendRadios[1]).isHidden, "D3DMetal stays unavailable with GPTK present")
