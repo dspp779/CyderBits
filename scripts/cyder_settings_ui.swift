@@ -433,6 +433,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private var maintenanceToken: UUID?
     private var maintenanceAcquisition: UUID?
     private var auxiliaryGeneration = UUID()
+    private var presentationGeneration = UUID()
     private let applyButton = NSButton()
     private var wineIsRunning = false
     private let engineVersion = NSTextField(labelWithString: "")
@@ -535,6 +536,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     func windowWillClose(_ notification: Notification) {
         auxiliaryGeneration = UUID()
+        presentationGeneration = UUID()
         maintenanceToken = nil
         if let id = maintenanceAcquisition { maintenanceGate.cancel(id); maintenanceAcquisition = nil }
         if NSApp.modalWindow === window {
@@ -1796,9 +1798,18 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     }
 
     private func refreshRuntimePresentation(completionMessage: String? = "圖形元件已更新") {
-        let generation = UUID(); auxiliaryGeneration = generation
+        let generation = UUID(); presentationGeneration = generation
+        // Wait for a running save or an earlier refresh; only the newest
+        // request then reads, so the window never keeps outdated facts.
+        settingsAccess.whenIdle { [weak self] in
+            guard let self, self.presentationGeneration == generation else { return }
+            self.readRuntimePresentation(generation: generation, completionMessage: completionMessage)
+        }
+    }
+
+    private func readRuntimePresentation(generation: UUID, completionMessage: String?) {
         settingsAccess.performWork(runtimePresentationReader) { [weak self] update in
-            guard let self, self.auxiliaryGeneration == generation else { return }
+            guard let self, self.presentationGeneration == generation else { return }
             switch update {
             case .ready(let presentation):
                 self.presentation = presentation

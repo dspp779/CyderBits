@@ -18,6 +18,9 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
   it never did.
 - A `gamaniagames://` link opened while Cyder is closed no longer makes Cyder quit without a message.
 - A launch error shown when Cyder was started only for that launch stays open until it is closed.
+- An open settings window shows the current graphics options after Cyder prepares its environment;
+  the update was lost if another settings operation was still running, and could discard a game just
+  chosen there.
 
 ## [0.15.1] - 2026-12-09
 
