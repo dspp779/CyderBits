@@ -109,15 +109,20 @@ user's go-ahead: it is a system setting.
    (`https://tw.games.gamania.com/game_zone/`).
 3. If the bar at the bottom shows 登入, sign in with gamapass, then open
    遊戲 › 線上遊戲 again. If it shows 登出, the session is already signed in.
-4. Hover the **新楓之谷 MapleStory** card and click **開始遊戲**. In the
+4. **Reload the page** before each launch. When the web session has expired,
+   the game still starts but stops at its own 帳號／密碼 login form instead
+   of logging in by itself. Never type into that form; reload and launch again.
+5. Hover the **新楓之谷 MapleStory** card and click **開始遊戲**. In the
    account dialog, hover an account and click its **開始遊戲**.
-5. `~/games/tms/MapleStory.exe` starts at once; GGMWebStart is not involved.
+6. `~/games/tms/MapleStory.exe` starts at once; GGMWebStart is not involved.
    After about a minute of LOADING the window `MapleStory` reaches the
    character screen (快速登入). Stop there unless the user asked for more.
-6. About 2 s after the launch the page shows the alert
+7. About 2 s after the launch the page shows the alert
    「遊戲管理器尚未更新或安裝，請前往下載。」 The site looks for the Windows
-   game manager; the game has already started, so it does no harm. Do not touch it from
-   the extension (a JS alert blocks the extension); ask the user to press 取消.
+   game manager; the game has already started, so it does no harm. **Get it
+   closed right after each launch**: while it is open every extension call
+   times out (a JS alert blocks the extension), and the next launch fails.
+   Escape from the extension does not close it; ask the user to press 取消.
 
 **Check the result**
 
@@ -233,6 +238,24 @@ flicker. Cyder sets that default on Intel Macs
   (window points including the title bar; check the target, then add `--click`):
   `"$S/gclick" <pid> <window_id> MapleStory <x> <y>` (the title is
   `新楓之谷：經典版` for the classic game).
+  For 新楓之谷 the close button is at about (21, 14) and the dialog
+  「是否退出遊戲？」 has **遊戲結束** at about (595, 445) in a 1366×800 window.
+- After 遊戲結束, 新楓之谷 opens a blank Nexon page (`cem.nexon.com`) in a
+  `CrossOver Web Browser` window (Wine's `iexplore.exe`), and the Wine session
+  stays up until it is closed. Close it with its own close button too:
+  `"$S/gclick" <pid> <window_id> 'CrossOver Web Browser' 20 14`. Its URL
+  carries a token; do not copy it. The session then ends within seconds.
+  This happens because CX26 lacks the OEM engine's change that hands
+  `iexplore.exe` URLs to the macOS browser (dspp779/cyder-wine-engine#19);
+  once that lands, the page opens in the macOS browser and this step goes away.
+- `gclick` refuses when another window is the topmost one under the point. Two
+  causes seen in December 2026:
+  - A transparent full-screen window of `screencaptureui` (owner 截圖, layer 24)
+    that stayed after repeated `screencapture -l` calls. Check with
+    `CGWindowListCopyWindowInfo` at the click point; with the user's OK,
+    `kill` that process (macOS starts it again when needed).
+  - The first click right after another app was in front. Check the point,
+    then retry once.
 - Never end the game with `pkill`/`kill`: it also kills NGS, the anti-cheat
   running in the background, instead of letting the game shut it down.
 - If the game will not close, say so, then stop only the test session's server:
