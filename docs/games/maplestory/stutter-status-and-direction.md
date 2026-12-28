@@ -89,6 +89,14 @@ Limits:
   Afterwards the three files the hit reads were no longer locked, and the game quit
   normally.
 
+Known limitation: the first time the character's "attack nullified" skill triggers in a session
+(an aura circles the character), the game still stalls for about half a second. Measured on DXMT
+with D1 + D2 on 2026-12-28: frame gaps of 481 and 537 ms in two sessions, and a 434 ms busy loop
+in a third (frames not recorded). Later triggers in the same session did not stall. Neither change
+can help: about 90% of the samples in the second and third session are in one loop inside
+`MapleStory.exe` (4.0 instructions per cycle in the third), not in file reads. Whether Windows
+stalls there too has not been tested.
+
 The rest of this page is the analysis of 2026-11-22 that led here.
 
 ## Summary
