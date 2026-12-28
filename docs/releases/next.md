@@ -36,12 +36,12 @@
 
 | 後端 | 最佳化關閉 | 0.15 的做法 | D1＋D2 |
 |---|---:|---:|---:|
-| DXMT | 612 ms | 357 ms | 110 ms |
-| DXVK | 722 ms | 421 ms | 234 ms |
-| D3DMetal | 654 ms | 389 ms | 151 ms |
+| DXMT | 612 ms | 364 ms | 134 ms |
+| DXVK | 722 ms | 421 ms | 259 ms |
+| D3DMetal | 654 ms | 416 ms | 152 ms |
 | DXMT，進圖後閒置約 140 秒 | 未測 | 526 ms | 186 ms |
 
-只開 D1（DXMT）為 275 ms。剩下的部分（DXMT 約 110–190 ms）幾乎都是遊戲本身的程式。各次數值、做法與限制見[現況文件](../games/maplestory/stutter-status-and-direction.md)。
+只開 D1（DXMT）為 275 ms。D1＋D2 欄是 6–8 次的中位數（12-28 夜間補測後，由 110／234／151 修正而來；只看補測那一批是 158／309／153）。剩下的部分是主執行緒上的 CPU 工作，其中可能有一半是首次轉譯（推論）。各次數值、做法與限制見[現況文件](../games/maplestory/stutter-status-and-direction.md)。
 
 依據：[新楓之谷卡頓：現況與方向](../games/maplestory/stutter-status-and-direction.md)（英文，含量測方法、證據與完整理由）。下表只摘要；D0 決定 D1–D3 是否值得做。
 
