@@ -173,7 +173,7 @@ G1 驗收結果（2026-12-29，M4、macOS 27.2.1、Developer ID 簽署但未公�
 驗收時發現、尚未修正：
 
 - 圖形設為 DXVK 時，GGM 視窗沒有任何文字：DXVK 1.10.3 的 D3D9 shader 編譯失敗（`s0_2d_shadowSmplr`）。設為「預設」即正常。
-- 由 GGM 啟動的新楓之谷用的是 WineD3D，不是 DXMT，WZ 讀取最佳化也沒有開啟（圖形由載入的模組確認，WZ 由程式碼判斷）：兩者都只看 Cyder 直接啟動的 EXE，不看它再啟動的程式。
+- [#71](https://github.com/dspp779/CyderBits/issues/71)：由 GGM 啟動的新楓之谷用的是 WineD3D，不是 DXMT，WZ 讀取最佳化也沒有開啟（圖形由載入的模組確認，WZ 由程式碼判斷）：兩者都只看 Cyder 直接啟動的 EXE，不看它再啟動的程式。
 - 那一次結束遊戲後，`maplestory.exe` 與 BlackCipher 超過兩分鐘沒有結束，以 `wineserver -k` 收尾；原因未查。
 - GGM 視窗有版面錯位，全形標點與視窗按鈕顯示為方框。
 
