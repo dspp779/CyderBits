@@ -114,7 +114,13 @@ user's go-ahead: it is a system setting.
    of logging in by itself. Never type into that form; reload and launch again.
 5. Hover the **新楓之谷 MapleStory** card and click **開始遊戲**. In the
    account dialog, hover an account and click its **開始遊戲**.
-6. `~/games/tms/MapleStory.exe` starts at once; GGMWebStart is not involved.
+6. `~/games/tms/MapleStory.exe` starts at once; GGMWebStart is not involved
+   while CitrusGate is the handler. When the handler is Cyder's
+   `gamania Games Manager.app`, GGM starts instead. On its first run it asks
+   to download the game: choose 選擇遊戲安裝目錄 and pick the existing
+   `MapleStory.exe`, close GGM, then launch again from the page. Keep the
+   graphics setting on 預設 (with DXVK, GGM's window has no text). A game
+   started by GGM ran on WineD3D, not DXMT: do not use it for measurements.
    After about a minute of LOADING the window `MapleStory` reaches the
    character screen (快速登入). Stop there unless the user asked for more.
 7. About 2 s after the launch the page shows the alert

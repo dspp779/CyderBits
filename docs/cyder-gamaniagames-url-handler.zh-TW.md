@@ -36,6 +36,9 @@ Cyder.app 不再宣告、也不處理 `gamaniagames://`，設定裡也沒有「U
 | 移除 | 註冊消失或失效時刪除；使用者也可自行刪除，之後不會再問同一筆註冊。掃描失敗時不變更 |
 | Cyder.app 搬移 | 記錄的 Cyder.app 已不存在，或 GGM 改裝到別的位置時，下次開啟遊戲庫會自動重建 |
 
+由 GGM 再啟動的遊戲，不會套用 Cyder 只對直接啟動的 EXE 所做的設定（新楓之谷的 DXMT 與 WZ 讀取最佳化）。
+2026-12-29 的實測結果與未測項目見 [0.16.0 計畫](releases/next.md)。
+
 測試：`tests/test-cyder-link-app.sh`。手動測試時，不要把 `.app` 放在 `/private/tmp`
 之類的暫存資料夾：macOS 不會讓暫存資料夾裡的 App 成為處理程式。
 
