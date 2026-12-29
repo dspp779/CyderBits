@@ -73,12 +73,12 @@ check(cyderIsWineWindowLevel(Int(CGShieldingWindowLevel()) + 1), "the real shiel
 // Duplicate launch requests (same program and arguments) are dropped while one
 // is waiting, preparing, launching or started in the last 10 s.
 let exe = "/Users/u/Library/Application Support/Cyder/bottles/shared/drive_c/Games/Game.exe"
-let k = cyderLaunchKey(executable: exe, arguments: nil, isURI: false)
-check(k == cyderLaunchKey(executable: exe.uppercased(), arguments: nil, isURI: false), "path case does not make a new request")
-check(k == cyderLaunchKey(executable: exe.replacingOccurrences(of: "/Games/", with: "/Games/./"), arguments: nil, isURI: false), "an equivalent path is the same key")
-check(k != cyderLaunchKey(executable: exe, arguments: ["-otp", "123"], isURI: false), "new arguments (a Beanfun login) are a new request")
-check(cyderLaunchKey(executable: exe, arguments: ["a b"], isURI: false) != cyderLaunchKey(executable: exe, arguments: ["a", "b"], isURI: false), "argument boundaries are kept")
-check(cyderLaunchKey(executable: "gamaniagames://x", arguments: nil, isURI: true) != cyderLaunchKey(executable: "gamaniagames://y", arguments: nil, isURI: true), "different URIs differ")
+let k = cyderLaunchKey(executable: exe, arguments: nil)
+check(k == cyderLaunchKey(executable: exe.uppercased(), arguments: nil), "path case does not make a new request")
+check(k == cyderLaunchKey(executable: exe.replacingOccurrences(of: "/Games/", with: "/Games/./"), arguments: nil), "an equivalent path is the same key")
+check(k != cyderLaunchKey(executable: exe, arguments: ["-otp", "123"]), "new arguments (a Beanfun login) are a new request")
+check(cyderLaunchKey(executable: exe, arguments: ["a b"]) != cyderLaunchKey(executable: exe, arguments: ["a", "b"]), "argument boundaries are kept")
+check(cyderLaunchKey(executable: exe, arguments: ["gamaniagames://x"]) != cyderLaunchKey(executable: exe, arguments: ["gamaniagames://y"]), "different links are different requests")
 func dup(queued: [String] = [], preparing: [String] = [], launching: String? = nil, started: TimeInterval? = nil, now: TimeInterval = 100) -> Bool {
     cyderIsDuplicateLaunch(k, queued: queued, preparing: preparing, launching: launching,
                            recentStarts: started.map { [k: $0] } ?? [:], now: now)

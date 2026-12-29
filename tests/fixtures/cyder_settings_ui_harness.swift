@@ -83,7 +83,7 @@ check(!retina.isEnabled)
 check(!controls.contains { ($0 as? NSButton)?.title == "打開遊戲庫…" }, "preferences still exposes the library button")
 // Sidebar navigation: seven pages, all kept in the view tree, one visible.
 check(!controls.contains { $0 is NSTabView }, "preferences still use a tab view")
-let pageTitles = ["一般", "顯示", "字體", "圖形", "進階", "URI 協定", "除錯"]
+let pageTitles = ["一般", "顯示", "字體", "圖形", "進階", "除錯"]
 func page(_ title: String) -> NSView { controls.first { $0.identifier?.rawValue == "settings-page-" + title }! }
 let navItems = controls.compactMap { $0 as? CyderSettingsNavItemView }
 check(navItems.map(\.title) == pageTitles, "sidebar pages: \(navItems.map(\.title))")

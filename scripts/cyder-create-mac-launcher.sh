@@ -196,6 +196,8 @@ if [[ -n "$URL_SCHEME" ]]; then
   </array>
   <key>CyderAppPath</key>
   <string>$(plist_escape "$CYDER_APP")</string>
+  <key>CyderLinkExecutable</key>
+  <string>$(plist_escape "$EXE")</string>
   <key>CyderPrefixPath</key>
   <string>$(plist_escape "$PREFIX")</string>
   <key>CyderProgramPath</key>

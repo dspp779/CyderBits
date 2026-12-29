@@ -16,25 +16,25 @@
 
 **以本節為準；下文與本節不同之處是 0.11–0.15 的舊設計。**
 
-Cyder.app 不再宣告 `gamaniagames://`。處理程式是 Cyder 產生的
+Cyder.app 不再宣告、也不處理 `gamaniagames://`，設定裡也沒有「URI 協定」頁。處理程式是 Cyder 產生的
 `~/Applications/Cyder/gamania Games Manager.app`
 （bundle ID `local.cyder.launcher.gamaniagames`），只有 GGM 裝在 shared bottle
 且使用者同意時才存在。
 
 ```text
-瀏覽器 → gamania Games Manager.app → Cyder.app → registry 指定的 GGMWebStart.exe
+瀏覽器 → gamania Games Manager.app → 以 Cyder.app 開啟 GGMWebStart.exe，網址是它的參數
 ```
 
 | 項目 | 作法 |
 |---|---|
 | 執行檔 | 原生程式 `scripts/cyder_link_app.swift`，預先編譯在 Cyder.app 的 `Resources/tools/link-app/`。shell script 形式的 `.app` 收不到網址 |
-| 傳遞 | `NSWorkspace.open(_:withApplicationAt:)`；網址含登入資料，不放進命令列參數，也不寫入記錄 |
-| 同意的依據 | 這個 `.app` 存在，且其 `CyderPrefixPath` 是目前的 shared bottle。`validateLaunch` 另外要求 registry 為 `valid` |
-| 何時詢問 | Wine session 結束、開啟遊戲庫或偏好設定時掃描；同一筆註冊只問一次（UserDefaults `uriHandler.offered.gamaniagames`）。從舊版更新的玩家因此也會被問到 |
-| 設為預設 | 以 `.app` 的路徑設定，不用 bundle ID。其他 App（例如 CitrusGate）正在處理時，詢問視窗會寫出它的名稱 |
+| 傳遞 | `NSWorkspace.open([exe], withApplicationAt:)`，網址原樣（`absoluteString`）放在 `arguments`，等同 `open -n -a Cyder.app GGMWebStart.exe --args <網址>`；對 Cyder 來說就是一般的 EXE 啟動。網址含登入資料，不寫入記錄；它會短暫出現在 Cyder 程序的參數中，與 CitrusGate 啟動遊戲時相同 |
+| 同意的依據 | 這個 `.app` 存在，且其 `CyderPrefixPath` 是目前的 shared bottle |
+| 何時詢問 | Wine session 結束或開啟遊戲庫時掃描；同一筆註冊只問一次（UserDefaults `uriHandler.offered.gamaniagames`）。從舊版更新的玩家因此也會被問到。之後要啟用，在遊戲庫選「加入 macOS 應用程式」 |
+| 設為預設 | 以 `.app` 的路徑設定，不用 bundle ID。其他 App（例如 CitrusGate）正在處理時，兩種建立方式都會先寫出它的名稱並詢問 |
 | 遊戲庫 | 與 `GGMWebStart.exe` 位於同一資料夾的程式（`unins*` 除外）選「加入 macOS 應用程式」時，建立的就是這個 `.app`；直接開啟它會執行該程式 |
-| 移除 | 註冊消失或失效時刪除；在「URI 協定」取消啟用也會刪除。掃描失敗時不變更 |
-| Cyder.app 搬移 | 記錄的 Cyder.app 已不存在時，下次開啟 Cyder 會自動重建 |
+| 移除 | 註冊消失或失效時刪除；使用者也可自行刪除，之後不會再問同一筆註冊。掃描失敗時不變更 |
+| Cyder.app 搬移 | 記錄的 Cyder.app 已不存在，或 GGM 改裝到別的位置時，下次開啟遊戲庫會自動重建 |
 
 測試：`tests/test-cyder-link-app.sh`。手動測試時，不要把 `.app` 放在 `/private/tmp`
 之類的暫存資料夾：macOS 不會讓暫存資料夾裡的 App 成為處理程式。

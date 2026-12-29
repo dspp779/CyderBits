@@ -226,7 +226,7 @@ func yieldCyderActivation(toProcess pid: pid_t) -> Bool {
     return application.activate(from: NSRunningApplication.current, options: [])
 }
 
-/// Accept the activation Finder (or a browser for a URI) offers with a document
+/// Accept the activation Finder offers with a document
 /// launch, so Cyder can pass it on to the program. When nothing was offered
 /// (a background open), macOS declines the request and focus stays put.
 func acceptCyderLaunchActivation() {
@@ -576,9 +576,9 @@ enum CyderWineLaunchTarget {
 }
 
 /// Identity of a launch request for de-duplication: the same program with the
-/// same arguments. A Beanfun login or a URI carries new arguments, so it differs.
-func cyderLaunchKey(executable: String, arguments: [String]?, isURI: Bool) -> String {
-    let target = isURI ? "uri:" + executable : (executable as NSString).standardizingPath.lowercased()
+/// same arguments. A Beanfun login or a web link carries new arguments, so it differs.
+func cyderLaunchKey(executable: String, arguments: [String]?) -> String {
+    let target = (executable as NSString).standardizingPath.lowercased()
     return ([target] + (arguments ?? [])).joined(separator: "\u{1F}")
 }
 

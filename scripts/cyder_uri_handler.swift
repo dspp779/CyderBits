@@ -19,40 +19,18 @@ struct CyderURIHandlerRecord: Codable, Equatable {
 
     var isValid: Bool { status == "valid" && !resolvedExecutable.isEmpty }
     var executableName: String { URL(fileURLWithPath: resolvedExecutable).lastPathComponent }
-
-    /// What the settings page says about the registration, with the next step.
-    var statusMessage: String {
-        switch status {
-        case "valid":
-            return "已偵測到 gamania Games Manager。"
-        case "missing":
-            return "尚未偵測到 gamania Games Manager。請先用 Cyder 安裝它，再按「重新掃描」。"
-        case "stale":
-            return "找不到 gamania Games Manager 的程式檔案，可能已移除或搬移。請用 Cyder 重新安裝，再按「重新掃描」。"
-        case "unsupported":
-            return "Cyder 不支援這個 gamania Games Manager 登記的啟動方式。請用 Cyder 安裝最新版，再按「重新掃描」。"
-        default:
-            return "無法判斷 gamania Games Manager 的狀態。請按「重新掃描」。"
-        }
-    }
 }
 
 @available(macOS 11.0, *)
 enum CyderURIHandlerError: LocalizedError {
-    case notEnabled
     case invalidHandler
-    case launchUnavailable
     case linkAppPathInUse(String)
     case notDefaultHandler
 
     var errorDescription: String? {
         switch self {
-        case .notEnabled:
-            return "尚未啟用 gamania Games Manager 的網頁啟動。請至 Cyder 設定 → URI 協定 啟用。"
         case .invalidHandler:
-            return "找不到 gamania Games Manager。請重新安裝遊戲橘子啟動器，或在 Cyder 設定 → URI 協定 檢查。"
-        case .launchUnavailable:
-            return "Cyder 無法啟動 Windows 程式。"
+            return "找不到 gamania Games Manager。請用 Cyder 重新安裝遊戲橘子遊戲管理器。"
         case .linkAppPathInUse(let path):
             return "這個位置已有其他應用程式，Cyder 不會覆寫它：\n\(path)"
         case .notDefaultHandler:
@@ -215,6 +193,27 @@ final class CyderURIHandlerManager {
         }
     }
 
+    /// After 加入 macOS 應用程式. The link is taken from nobody or an old Cyder
+    /// silently; another app keeps it unless the user agrees.
+    func claimLinkAfterInstall() {
+        if let other = otherHandlerName() {
+            let alert = NSAlert()
+            alert.messageText = "要改由 \(Self.linkAppName) 開啟 \(Self.scheme):// 連結嗎？"
+            alert.informativeText = "目前由「\(other)」開啟這種連結。"
+            alert.addButton(withTitle: "改用 \(Self.linkAppName)")
+            alert.addButton(withTitle: "維持現狀")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        makeLinkAppDefault { error in
+            guard let error else { return }
+            let alert = NSAlert()
+            alert.messageText = "無法設定 \(Self.scheme):// 連結"
+            alert.informativeText = error.localizedDescription
+            alert.alertStyle = .warning
+            alert.runModal()
+        }
+    }
+
     @discardableResult
     func removeLinkApp() -> Bool {
         guard hasLinkApp() else { return true }
@@ -259,30 +258,16 @@ final class CyderURIHandlerManager {
             return removeLinkApp() ? .removed : .nothing
         }
         if hasLinkApp() {
-            // Cyder.app was moved or replaced by a copy elsewhere.
-            let cyder = linkAppInfo()?["CyderAppPath"] as? String ?? ""
-            return FileManager.default.fileExists(atPath: cyder) ? .nothing : .rebuild
+            // Cyder.app was moved, or Games Manager was installed somewhere else.
+            let info = linkAppInfo()
+            let cyder = info?["CyderAppPath"] as? String ?? ""
+            return FileManager.default.fileExists(atPath: cyder)
+                && info?["CyderLinkExecutable"] as? String == record.resolvedExecutable ? .nothing : .rebuild
         }
         return defaults.string(forKey: Self.offeredKey) == record.windowsCommand ? .nothing : .offer
     }
 
     func markOffered(_ record: CyderURIHandlerRecord) {
         defaults.set(record.windowsCommand, forKey: Self.offeredKey)
-    }
-
-    func validateLaunch(prefix: URL, launcher: String) -> Result<CyderURIHandlerRecord, CyderURIHandlerError> {
-        guard hasLinkApp() else { return .failure(.notEnabled) }
-        guard let handler = scan(prefix: prefix, launcher: launcher), handler.isValid else {
-            return .failure(.invalidHandler)
-        }
-        return .success(handler)
-    }
-
-    func filterHandledURLs(_ urls: [URL]) -> [String] {
-        urls.compactMap { url in
-            guard url.scheme?.lowercased() == Self.scheme else { return nil }
-            // Preserve percent-encoding (e.g. %20) for Windows %1 semantics.
-            return url.absoluteString
-        }
     }
 }

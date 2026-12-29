@@ -79,12 +79,9 @@ enum CyderMacLauncherInstaller {
             let result = Result { try installOnWorker(game: game, cyderApp: cyderApp) }
             DispatchQueue.main.async {
                 completion(result)
-                // Take the link over only from nobody or an old Cyder; another
-                // app keeps it until the user enables it in settings.
                 if #available(macOS 11.0, *), case .success(let url) = result,
-                   url == CyderURIHandlerManager.shared.linkAppURL,
-                   CyderURIHandlerManager.shared.otherHandlerName() == nil {
-                    CyderURIHandlerManager.shared.makeLinkAppDefault { _ in }
+                   url == CyderURIHandlerManager.shared.linkAppURL {
+                    CyderURIHandlerManager.shared.claimLinkAfterInstall()
                 }
             }
         }
