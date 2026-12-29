@@ -103,7 +103,7 @@ assert_contains "$will_activate" "yieldCyderActivation(toProcess: pid)" "Cyder y
 assert_contains "$will_activate" "isWineCrashReporterProcess(pid)" "Wine's crash dialog is recognised"
 assert_contains "$will_activate" "self.dismissLaunchProgress(for: owner)" "the starting panel closes for the crash dialog"
 starting="$(awk '/private func presentExternalLaunchStarting/{p=1} p{print} p && /^    }$/{exit}' "$ROOT/scripts/cyder_app_main.swift")"
-assert_contains "$starting" "acceptCyderLaunchActivation()" "a Finder/URI launch accepts the activation it was offered"
+assert_contains "$starting" "acceptCyderLaunchActivation()" "a Finder launch accepts the activation it was offered"
 assert_contains "$app" "code: \"CYD-WIN-004\"" "a missing DLL has its own error"
 # Wine yields activation before its window is on screen, so the launch is
 # activated when the presented program is or becomes the frontmost app.
@@ -120,8 +120,7 @@ echo "PASS: launches yield activation to the program, close progress for a crash
 python3 - "$ROOT/scripts/cyder_app_main.swift" <<'PY'
 import re, sys
 src = open(sys.argv[1]).read()
-for marker in ("case .failure(let failure):\n                    self.presentLaunchDialog { self.presentFailure(failure) }",
-               "if case .failure(let failure) = outcome { self.presentLaunchDialog { self.presentFailure(failure) } }"):
+for marker in ("case .failure(let failure):\n                    self.presentLaunchDialog { self.presentFailure(failure) }",):
     i = src.index(marker)
     block = src[src.rindex("DispatchQueue.main.async {", 0, i):i]
     assert "self.launchNextQueuedExecutableIfReady()" in block, f"queue must advance before: {marker}"
