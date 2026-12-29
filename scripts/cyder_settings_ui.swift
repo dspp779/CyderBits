@@ -1045,12 +1045,10 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
         if let record, record.status != "missing" {
             uriHandlerRows = [CyderURIHandlerRow(record: record, isLinkAppDefault: isLinkAppDefault)]
-            uriHandlerStatusLabel.stringValue = record.isValid
-                ? "共 1 個 URI handler"
-                : "gamaniagames:// 註冊無效（\(record.status)）"
+            uriHandlerStatusLabel.stringValue = record.statusMessage
         } else {
             uriHandlerRows = []
-            uriHandlerStatusLabel.stringValue = "尚未偵測到 gamaniagames://；請先在 shared bottle 安裝 gamania Games Manager。"
+            uriHandlerStatusLabel.stringValue = record?.statusMessage ?? "無法掃描 Windows 環境。請按「重新掃描」再試一次。"
         }
         uriHandlerTable.reloadData()
     }

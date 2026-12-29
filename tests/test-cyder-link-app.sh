@@ -44,6 +44,17 @@ var registered = 0
 let manager = CyderURIHandlerManager(defaults: defaults, prefix: bottle, launchersRoot: out) { _ in registered += 1 }
 let record = manager.scan(prefix: bottle, launcher: launcher)!
 check(record.isValid, "fixture is a valid registration")
+
+// The settings page explains each state in words, never with the raw code (#50).
+func message(_ status: String) -> String {
+    CyderURIHandlerRecord(scheme: "gamaniagames", sectionTimestamp: 0, windowsCommand: "", resolvedExecutable: "",
+                          installPath: "", version: "", status: status, source: "").statusMessage
+}
+let states = ["valid", "missing", "stale", "unsupported", "other"]
+check(Set(states.map(message)).count == states.count, "each state has its own message")
+for state in states { check(!message(state).contains(state), "\(state): the raw code is not shown") }
+for state in ["missing", "stale", "unsupported"] { check(message(state).contains("安裝"), "\(state): says what to do") }
+
 let folder = URL(fileURLWithPath: record.resolvedExecutable).deletingLastPathComponent()
 
 check(CyderURIHandlerManager.isGamesManager(folder.appendingPathComponent("Main.exe").path, record: record), "same folder is Games Manager")

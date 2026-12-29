@@ -19,6 +19,22 @@ struct CyderURIHandlerRecord: Codable, Equatable {
 
     var isValid: Bool { status == "valid" && !resolvedExecutable.isEmpty }
     var executableName: String { URL(fileURLWithPath: resolvedExecutable).lastPathComponent }
+
+    /// What the settings page says about the registration, with the next step.
+    var statusMessage: String {
+        switch status {
+        case "valid":
+            return "已偵測到 gamania Games Manager。"
+        case "missing":
+            return "尚未偵測到 gamania Games Manager。請先用 Cyder 安裝它，再按「重新掃描」。"
+        case "stale":
+            return "找不到 gamania Games Manager 的程式檔案，可能已移除或搬移。請用 Cyder 重新安裝，再按「重新掃描」。"
+        case "unsupported":
+            return "Cyder 不支援這個 gamania Games Manager 登記的啟動方式。請用 Cyder 安裝最新版，再按「重新掃描」。"
+        default:
+            return "無法判斷 gamania Games Manager 的狀態。請按「重新掃描」。"
+        }
+    }
 }
 
 @available(macOS 11.0, *)

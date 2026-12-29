@@ -14,6 +14,8 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
   are asked once after updating (#62).
 
 ### Fixed
+- Settings → URI 協定 explains a missing or broken gamania Games Manager registration in words, with
+  the next step, instead of「註冊無效」and an internal code (#50).
 - The question about web launch appears again after gamania Games Manager is installed; since 0.14.0
   it never did.
 - A `gamaniagames://` link opened while Cyder is closed no longer makes Cyder quit without a message.
