@@ -155,6 +155,26 @@
 
 | 項目 | 內容 | 目前狀態 | 驗收 |
 |---|---|---|---|
-| G1 | 只有在 Cyder 裡安裝了 gamania Games Manager（GGM），macOS 才有 `gamaniagames://` 的處理程式：移除 Cyder.app 的固定宣告，改由「加入 macOS 應用程式」產生的 `.app` 宣告 | 已實作，待以真正的 GGM 驗收。已在 macOS 27 以假的註冊資料與測試用 App 確認：詢問視窗、建立、設為預設、網址原樣交給 Cyder、移除。未測：安裝真正的 GGM、從 Beanfun 網頁登入啟動、從 0.15.1 更新 | 沒有 GGM 時 macOS 不會啟動 Cyder；安裝並同意後可從網頁啟動 GGM；移除 GGM 後不再接管；從 0.15.1 更新的環境仍可使用 |
+| G1 | 只有在 Cyder 裡安裝了 gamania Games Manager（GGM），macOS 才有 `gamaniagames://` 的處理程式：移除 Cyder.app 的固定宣告，改由「加入 macOS 應用程式」產生的 `.app` 宣告。Cyder 本身不處理任何網址，設定的「URI 協定」頁也移除（2026-12-29 維護者決定） | 已實作。2026-12-29 以 GGM 1.5.0.2 在 M4、macOS 27.2.1 驗收通過（測試版 App，見下） | 沒有 GGM 時 macOS 不會啟動 Cyder；安裝並同意後可從網頁啟動 GGM；移除 GGM 後不再接管；從 0.15.1 更新的環境仍可使用 |
 
-相關但未納入：[#50](https://github.com/dspp779/CyderBits/issues/50)（GGM 註冊的偵測與「註冊無效」的說明）。G1 要靠這個偵測才會動作，建議一起處理。
+G1 驗收結果（2026-12-29，M4、macOS 27.2.1、Developer ID 簽署但未公證的 0.16.0-dev）：
+
+| 項目 | 結果 |
+|---|---|
+| 沒有 GGM | Cyder.app 不宣告 `gamaniagames://`，處理程式只有 CitrusGate（只確認登記，未開啟連結） |
+| 安裝 GGM 並按「啟用」 | 建立 `gamania Games Manager.app` 並成為預設處理程式 |
+| Cyder 關閉／開啟時收到連結 | 約 3 秒啟動 `GGMWebStart.exe`，網址完全相同 |
+| 從 Beanfun 網頁登入 | 新楓之谷到達角色畫面，約 60 FPS（一次） |
+| 從 0.15.1 更新 | 仍有 0.15.1 登記宣告時，0.16.0 詢問一次；啟用後由新的 App 處理。0.15.1 的狀態是重建的，沒有實際就地更新 |
+| 移除 GGM | 產生的 App 在解除安裝結束後 7 秒內刪除，連結回到 CitrusGate，遊戲資料夾沒有變動 |
+
+未測：macOS 12–15、Intel、「加入 macOS 應用程式」建立這個 App 的路徑、Cyder.app 搬移後自動重建、公證版。
+
+驗收時發現、尚未修正：
+
+- 圖形設為 DXVK 時，GGM 視窗沒有任何文字：DXVK 1.10.3 的 D3D9 shader 編譯失敗（`s0_2d_shadowSmplr`）。設為「預設」即正常。
+- [#71](https://github.com/dspp779/CyderBits/issues/71)：由 GGM 啟動的新楓之谷用的是 WineD3D，不是 DXMT，WZ 讀取最佳化也沒有開啟（圖形由載入的模組確認，WZ 由程式碼判斷）：兩者都只看 Cyder 直接啟動的 EXE，不看它再啟動的程式。
+- 那一次結束遊戲後，`maplestory.exe` 與 BlackCipher 超過兩分鐘沒有結束，以 `wineserver -k` 收尾；原因未查。
+- GGM 視窗有版面錯位，全形標點與視窗按鈕顯示為方框。
+
+[#50](https://github.com/dspp779/CyderBits/issues/50) 的「註冊無效」說明隨「URI 協定」頁一起移除；真正的 GGM 註冊能正確偵測。

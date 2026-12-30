@@ -66,7 +66,6 @@ private enum CyderLaunchIntent: Equatable {
     case undetermined
     case appOnly
     case documentLaunchExpected
-    case urlLaunchExpected
     case cliLaunch
 }
 
@@ -99,7 +98,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private var pendingPreparation: [String: UUID] = [:]
     private let processRunner = CyderProcessRunner(delivery: DispatchQueue(label: "local.cyder.process-delivery", qos: .utility))
     private var pendingFiles: [String] = []
-    private var pendingURLs: [String] = []
     // nil means a regular Finder/library launch and therefore uses the saved
     // per-game arguments. A non-nil value came from the new application's argv
     // and replaces the saved arguments for this launch only.
@@ -107,10 +105,9 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private struct QueuedLaunch {
         let executable: String
         let arguments: [String]?
-        var isURI = false
         var authorization: CyderRequestRegistry.Record? = nil
         var lease: CyderOperationGate.Lease? = nil
-        var key: String { cyderLaunchKey(executable: executable, arguments: arguments, isURI: isURI) }
+        var key: String { cyderLaunchKey(executable: executable, arguments: arguments) }
     }
     /// De-duplication state (cyderIsDuplicateLaunch): keys being prepared by
     /// request, the key now launching, and when each key last started.
@@ -337,20 +334,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         controller.onCleanDebugLogs = { [weak self] in
             self?.cleanDebugLogs()
         }
-        if #available(macOS 11.0, *) {
-            controller.onScanURIHandlers = { [weak self] completion in
-                self?.scanURIHandlersForSettings(completion: completion)
-            }
-            controller.onEnableURIHandler = { [weak self] record, completion in
-                self?.enableLinkApp(record, completion: completion)
-            }
-            controller.onDisableURIHandler = {
-                CyderURIHandlerManager.shared.removeLinkApp()
-            }
-            controller.onIsLinkAppDefault = {
-                CyderURIHandlerManager.shared.isLinkAppDefault()
-            }
-        }
         controller.onClose = { [weak self] in
             guard let self else { return }
             if self.diagnosticsPresentation != nil {
@@ -564,7 +547,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Finder document URLs are delivered through openFiles, not argv, so
         // launch hidden until the post-launch mode decision. Game library and
-        // Preferences promote to the Dock via activateCyderUI; EXE/URI launches
+        // Preferences promote to the Dock via activateCyderUI; EXE launches
         // stay accessory unless they need a question or error.
         NSApp.setActivationPolicy(.accessory)
         statusItemController.beginRecovery()
@@ -614,28 +597,15 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         let fileExecutables = urls.filter(\.isFileURL).flatMap {
             normalizeExePaths([$0.path])
         }
-        let uriStrings = CyderURIHandlerManager.shared.filterHandledURLs(urls)
-        if !uriStrings.isEmpty {
-            launchIntent = .urlLaunchExpected
-        } else if !fileExecutables.isEmpty && launchIntent != .cliLaunch {
+        if !fileExecutables.isEmpty && launchIntent != .cliLaunch {
             launchIntent = .documentLaunchExpected
         }
-        CyderDiagnostics.shared.info(
-            "open-urls received=\(urls.count) gamaniagames=\(uriStrings.count) file-doc=\(fileExecutables.count)"
-        )
+        // Cyder handles files only. Links belong to the generated apps, which
+        // open their program here with the link as an ordinary argument.
+        CyderDiagnostics.shared.info("open-urls received=\(urls.count) file-doc=\(fileExecutables.count)")
         if !fileExecutables.isEmpty {
             deliverExecutableFiles(fileExecutables)
         }
-        guard !uriStrings.isEmpty else { return }
-        if !isPrimaryInstance {
-            pendingURLs.append(contentsOf: uriStrings)
-            scheduleSecondaryForward()
-            return
-        }
-        if existingSettingsController?.window?.isVisible == true {
-            settingsController.close()
-        }
-        enqueueOrLaunchURIs(uriStrings)
     }
 
     func application(_ application: NSApplication, openFiles filenames: [String]) {
@@ -772,16 +742,10 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         CyderDiagnostics.shared.info(
             "launch-context args=\(CommandLine.arguments.count - 1) pending=\(pendingFiles.count) intent=\(String(describing: launchIntent)) bundle=\(Bundle.main.bundlePath)"
         )
-        if #available(macOS 11.0, *), !pendingURLs.isEmpty {
-            let urls = pendingURLs
-            pendingURLs.removeAll()
-            documentLaunchRequested = true
-            enqueueOrLaunchURIs(urls)
-        }
         if launchIntent == .appOnly {
             finalizePostLaunchModeDecision()
         } else {
-            // launch Apple Event already says this is a document / URL launch.
+            // launch Apple Event already says this is a document launch.
             // One main-queue turn lets AppKit finish delivering openFiles/open
             // callbacks if they were queued just behind didFinishLaunching.
             DispatchQueue.main.async { [weak self] in
@@ -827,9 +791,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         }
         let eventClass = event.eventClass
         let eventID = event.eventID
-        if eventClass == kInternetEventClass && eventID == AEEventID(kAEGetURL) {
-            return .urlLaunchExpected
-        }
         if eventClass == kCoreEventClass {
             switch eventID {
             case AEEventID(kAEOpenApplication), AEEventID(kAEReopenApplication):
@@ -844,10 +805,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func refreshLaunchIntentFromState() {
-        if !pendingURLs.isEmpty || queuedLaunches.contains(where: \.isURI) {
-            launchIntent = .urlLaunchExpected
-            return
-        }
         if !pendingFiles.isEmpty || documentLaunchRequested {
             if launchIntent != .cliLaunch {
                 launchIntent = .documentLaunchExpected
@@ -868,7 +825,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             // `open ... --args` and direct invocation carry payload in argv
             // before AppKit has a document event to deliver.
             launchIntent = .documentLaunchExpected
-        } else if launchIntent == .undetermined && pendingURLs.isEmpty {
+        } else if launchIntent == .undetermined {
             launchIntent = .appOnly
         }
         refreshLaunchIntentFromState()
@@ -877,7 +834,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
     private func finalizePostLaunchModeDecision() {
         refreshLaunchIntentFromState()
         if documentLaunchRequested || !pendingFiles.isEmpty {
-            // URI children are already queued; persist any remaining document batch.
             if !pendingFiles.isEmpty {
                 let files = pendingFiles
                 pendingFiles.removeAll()
@@ -904,7 +860,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         guard instanceReady, !readOnlyMode, !isPrimaryInstance, !secondaryForwardScheduled else { return }
         secondaryForwardScheduled = true
         // Keep the secondary alive for one main-queue turn so argv and any
-        // queued openFiles/open-URL callbacks are forwarded as a single request.
+        // queued openFiles callbacks are forwarded as a single request.
         DispatchQueue.main.async { [weak self] in
             self?.forwardSecondaryInstance()
         }
@@ -915,10 +871,9 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         secondaryRequestSent = true
         refreshLaunchIntentFromState()
         let files = normalizeExePaths(pendingFiles)
-        let urls = pendingURLs
         let arguments = pendingLaunchArguments
-        let showUI = launchIntent == .appOnly && files.isEmpty && arguments == nil && urls.isEmpty
-        instanceCoordinator.forward(files: files, arguments: arguments, urls: urls, showUI: showUI) { [weak self] accepted in
+        let showUI = launchIntent == .appOnly && files.isEmpty && arguments == nil
+        instanceCoordinator.forward(files: files, arguments: arguments, showUI: showUI) { [weak self] accepted in
             guard let self else { return }
             while self.pendingOpenReplies > 0 {
                 NSApp.reply(toOpenOrPrint: accepted ? .success : .failure)
@@ -955,13 +910,10 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         }
         guard !quitTransaction else { return }
         let files = normalizeExePaths(request.files)
-        requestRemaining[request.record.id] = files.count + request.urls.count
+        requestRemaining[request.record.id] = files.count
         if !files.isEmpty { enqueueOrLaunch(files, arguments: request.arguments, authorization: request.record) }
-        if #available(macOS 11.0, *), !request.urls.isEmpty {
-            enqueueOrLaunchURIs(request.urls, authorization: request.record)
-        }
         if request.showUI { presentResidentCyderUI() }
-        if files.isEmpty && request.urls.isEmpty {
+        if files.isEmpty {
             let presentedUI = request.showUI
             instanceCoordinator.authorize(request.record) { [weak self] record in
                 if let record { self?.instanceCoordinator.finish(record,
@@ -1243,7 +1195,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             settingsController.window?.orderOut(nil)
         }
         openingGameLibrary = false
-        if #available(macOS 11.0, *) { scanURIHandlersForSettings { _, _ in } }
+        if #available(macOS 11.0, *) { checkLinkApp() }
     }
 
     private func launchGameFromLibrary(
@@ -1378,7 +1330,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return nil }
             let target = wineLaunchTarget(for: launch.executable)
             let scope: CyderOperationGate.Scope
-            if launch.isURI || target == .msi || target == .reg {
+            if target == .msi || target == .reg {
                 scope = .prefix(CyderPaths.sharedBottle)
             } else if case .success(let prefix) = self.prefixForExecutable(URL(fileURLWithPath: launch.executable)) {
                 scope = .prefix(prefix)
@@ -1446,10 +1398,6 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
                 if self.environmentPreparationInProgress { self.finishRequestPart(launch.authorization, failed: true) }
                 self.launchingKey = nil
                 self.launchNextQueuedExecutableIfReady(); return
-            }
-            if #available(macOS 11.0, *), launch.isURI {
-                self.launchURI(launch.executable, authorization: authorization, lease: launch.lease)
-                return
             }
             self.launchGameFromLibrary(
                 URL(fileURLWithPath: launch.executable),
@@ -1735,7 +1683,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         let entry = CyderEnvironmentPreparationAdmission.Entry(primary: isPrimaryInstance,
             readOnly: readOnlyMode, visible: existingLibraryController?.window?.isVisible == true || existingSettingsController?.window?.isVisible == true,
             normalAppEntry: normalAppEntryVisible, recoveryCompleted: environmentRecoveryCompleted,
-            pendingLaunches: !pendingFiles.isEmpty || !pendingURLs.isEmpty || !queuedLaunches.isEmpty || !pendingLaunchAcquisitions.isEmpty,
+            pendingLaunches: !pendingFiles.isEmpty || !queuedLaunches.isEmpty || !pendingLaunchAcquisitions.isEmpty,
             operationBusy: environmentPreparationInProgress || libraryLaunchInProgress || activeProcessOperations > 0)
         // documentLaunchRequested records historical ingress. A later explicit
         // Dock/library entry uses present intent plus outstanding work instead.
@@ -3260,11 +3208,16 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
 
     @available(macOS 11.0, *)
     private func handleWineSessionEnded(prefix: URL) {
-        guard let resourcePath = Bundle.main.resourcePath,
-              prefix.standardizedFileURL.path == CyderPaths.sharedBottle.standardizedFileURL.path else { return }
+        guard prefix.standardizedFileURL.path == CyderPaths.sharedBottle.standardizedFileURL.path else { return }
+        checkLinkApp()
+    }
+
+    @available(macOS 11.0, *)
+    private func checkLinkApp() {
+        guard let resourcePath = Bundle.main.resourcePath else { return }
         // Pending until reviewed, or the idle check quits Cyder before the offer.
         openLaunchDialogs += 1
-        CyderURIHandlerManager.shared.scanAsync(prefix: prefix,
+        CyderURIHandlerManager.shared.scanAsync(prefix: CyderPaths.sharedBottle,
             launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath)) { [weak self] record in
             self?.reviewLinkApp(record)
             self?.openLaunchDialogs -= 1
@@ -3294,9 +3247,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
                 let accepted = self.askToCreateLinkApp()
                 self.linkAppWorkInProgress = false
                 if accepted {
-                    self.enableLinkApp(record) { [weak self] _ in
-                        self?.existingSettingsController?.refreshURIHandlerCheckboxState()
-                    }
+                    self.enableLinkApp(record)
                 }
             }
         }
@@ -3310,7 +3261,7 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
         if let other = CyderURIHandlerManager.shared.otherHandlerName() {
             text += "\n\n目前由「\(other)」開啟這種連結；啟用後會改由 gamania Games Manager 開啟。"
         }
-        alert.informativeText = text + "\n\n之後可在 Cyder 設定 → URI 協定 變更。"
+        alert.informativeText = text + "\n\n之後要啟用，可在遊戲庫對 gamania Games Manager 選擇「加入 macOS 應用程式」；要停用，刪除上述應用程式即可。"
         alert.alertStyle = .informational
         alert.addButton(withTitle: "啟用")
         alert.addButton(withTitle: "不要")
@@ -3319,29 +3270,11 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
 
     /// Counts as pending work, so Cyder does not quit before the app exists.
     @available(macOS 11.0, *)
-    private func enableLinkApp(_ record: CyderURIHandlerRecord, completion: @escaping (Bool) -> Void) {
+    private func enableLinkApp(_ record: CyderURIHandlerRecord) {
         openLaunchDialogs += 1
         CyderURIHandlerManager.shared.enableLinkApp(for: record) { [weak self] error in
             if let error { self?.showAlert("無法啟用網頁啟動", error.localizedDescription) }
-            completion(error == nil)
             self?.openLaunchDialogs -= 1
-        }
-    }
-
-    @available(macOS 11.0, *)
-    private func enqueueOrLaunchURIs(_ uris: [String], authorization: CyderRequestRegistry.Record? = nil) {
-        guard !uris.isEmpty, !quitTransaction else { return }
-        // Before the asynchronous submit: until the request comes back nothing
-        // is queued, and the idle check would quit a Cyder the link started.
-        presentExternalLaunchStarting()
-        guard let authorization else {
-            instanceCoordinator.submit(.init(files: [], arguments: nil, urls: uris, showUI: false)) { [weak self] accepted in
-                if !accepted { self?.presentLaunchAcceptanceFailure() }
-            }
-            return
-        }
-        for uri in uris {
-            prepareQueuedLaunch(QueuedLaunch(executable: uri, arguments: nil, isURI: true, authorization: authorization))
         }
     }
 
@@ -3375,78 +3308,8 @@ final class CyderAppDelegate: NSObject, NSApplicationDelegate {
 
     private func launchModeDetail() -> String {
         if !pendingFiles.isEmpty { return "finder-exe" }
-        if documentLaunchRequested { return "uri" }
+        if documentLaunchRequested { return "document" }
         return "settings"
-    }
-
-    @available(macOS 11.0, *)
-    private func launchURI(_ uri: String, authorization: CyderRequestRegistry.Record? = nil,
-                           lease: CyderOperationGate.Lease? = nil) {
-        guard !quitTransaction, !readOnlyMode, isPrimaryInstance, !environmentPreparationInProgress else {
-            if let lease { operationGate.release(lease) }
-            if environmentPreparationInProgress { finishRequestPart(authorization, failed: true) }
-            launchingKey = nil
-            return
-        }
-        guard let resourcePath = Bundle.main.resourcePath else {
-            if let lease { operationGate.release(lease) }
-            hideSetup()
-            finishRequestPart(authorization, failed: true)
-            statusItemController.finishLaunchIngress()
-            launchingKey = nil
-            showAlert("無法開啟 gamaniagames://", "Cyder 缺少必要的 Resources 目錄。")
-            launchNextQueuedExecutableIfReady()
-            return
-        }
-        let prefix = CyderPaths.sharedBottle
-        libraryLaunchInProgress = true
-        Task.detached(priority: .userInitiated) { [weak self] in
-            guard let self else { return }
-            let context = await CyderLaunchContext(resourcePath: resourcePath)
-            CyderDiagnostics.shared.enter(.exeValidation, detail: "uri-precheck")
-            let started = ProcessInfo.processInfo.systemUptime
-            let validation = CyderURIHandlerManager.shared.validateLaunch(prefix: prefix, launcher: context.launcher)
-            CyderDiagnostics.shared.noteElapsed(operation: "uri-precheck",
-                milliseconds: (ProcessInfo.processInfo.systemUptime - started) * 1000)
-            let outcome: CyderLaunchOutcome
-            switch validation {
-            case .failure(let error):
-                outcome = .failure(CyderFailure(code: "CYD-URI-001", stage: .exeValidation,
-                    summary: "無法開啟 gamaniagames://", technicalDetails: error.localizedDescription))
-            case .success(let handler):
-                outcome = await self.runWineThroughLauncher(context: context,
-                    exe: handler.resolvedExecutable, prefix: prefix, launchArguments: [uri],
-                    authorization: authorization, lease: lease)
-            }
-            DispatchQueue.main.async {
-                if !outcome.isUnconfirmed, let lease { self.operationGate.release(lease) }
-                self.libraryLaunchInProgress = false
-                self.launchingKey = nil
-                self.finishRequestPart(authorization, failed: outcome.requestFailed, uncertain: outcome.isUnconfirmed)
-                self.statusItemController.finishLaunchIngress()
-                guard !self.quitTransaction else { return }
-                self.hideSetup()
-                self.launchNextQueuedExecutableIfReady()
-                if case .failure(let failure) = outcome { self.presentLaunchDialog { self.presentFailure(failure) } }
-            }
-        }
-    }
-
-    @available(macOS 11.0, *)
-    private func scanURIHandlersForSettings(
-        completion: @escaping (CyderURIHandlerRecord?, Bool) -> Void
-    ) {
-        guard let resourcePath = Bundle.main.resourcePath else {
-            completion(nil, false)
-            return
-        }
-        CyderURIHandlerManager.shared.scanAsync(
-            prefix: CyderPaths.sharedBottle,
-            launcher: CyderLaunchContext.launcherPath(resourcePath: resourcePath)
-        ) { [weak self] record in
-            completion(record, CyderURIHandlerManager.shared.isLinkAppDefault())
-            self?.reviewLinkApp(record)
-        }
     }
 }
 

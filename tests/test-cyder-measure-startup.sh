@@ -20,6 +20,5 @@ assert_contains "$diag" "func noteElapsed" "operations must record elapsed_ms"
 
 app="$(cat "$ROOT/scripts/cyder_app_main.swift")"
 assert_contains "$app" 'operation: "exe-precheck"' "Finder EXE path must time prechecks"
-assert_contains "$app" 'operation: "uri-precheck"' "URI path must time handler validation"
 
 echo "PASS test-cyder-measure-startup"

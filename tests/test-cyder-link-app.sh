@@ -15,7 +15,6 @@ swiftc -module-cache-path "$TMP/cache" "$ROOT/scripts/cyder_link_app.swift" -o "
 cp -R "$ROOT/tests/fixtures/url-handler/gamaniagames" "$TMP/bottle"
 
 STUB="$(cat "$ROOT/scripts/cyder_link_app.swift")"
-assert_not_contains "$STUB" 'Process()' "a link carries login data and must not reach an argv"
 assert_not_contains "$STUB" 'NSLog' "a link must not be logged"
 assert_not_contains "$STUB" 'print(' "a link must not be logged"
 sources="$(sed -n '/^SWIFT_SOURCES=(/,/^)/p' "$ROOT/scripts/create-cyder-app.sh")"
@@ -44,13 +43,13 @@ var registered = 0
 let manager = CyderURIHandlerManager(defaults: defaults, prefix: bottle, launchersRoot: out) { _ in registered += 1 }
 let record = manager.scan(prefix: bottle, launcher: launcher)!
 check(record.isValid, "fixture is a valid registration")
+
 let folder = URL(fileURLWithPath: record.resolvedExecutable).deletingLastPathComponent()
 
 check(CyderURIHandlerManager.isGamesManager(folder.appendingPathComponent("Main.exe").path, record: record), "same folder is Games Manager")
 check(!CyderURIHandlerManager.isGamesManager(folder.appendingPathComponent("unins000.exe").path, record: record), "uninstaller is not")
 check(!CyderURIHandlerManager.isGamesManager("/other/Main.exe", record: record), "another folder is not")
 
-if case .failure(.notEnabled) = manager.validateLaunch(prefix: bottle, launcher: launcher) {} else { check(false, "no app, no launch") }
 check(manager.review(nil) == .nothing, "a failed scan changes nothing")
 check(manager.review(record) == .offer, "an installed Games Manager is offered, updates included")
 manager.markOffered(record)
@@ -67,17 +66,19 @@ check(types?.first?["CFBundleURLSchemes"] as? [String] == ["gamaniagames"], "app
 check(plist()["CyderAppPath"] as? String == cyder.path, "app names its Cyder")
 _ = try build()
 check(plist()["CyderProgramPath"] as? String == program.path, "a rebuild keeps the program")
-if case .success = manager.validateLaunch(prefix: bottle, launcher: launcher) {} else { check(false, "app plus valid registration launches") }
+check(plist()["CyderLinkExecutable"] as? String == record.resolvedExecutable, "app names the registered program")
 let other = CyderURIHandlerManager(defaults: defaults, prefix: tmp.appendingPathComponent("else"), launchersRoot: out) { _ in }
 check(!other.hasLinkApp(), "an app made for another bottle is not consent")
 
 check(manager.review(record) == .nothing, "nothing to do while Cyder is there")
+let moved = CyderURIHandlerRecord(scheme: record.scheme, sectionTimestamp: 0, windowsCommand: "new", resolvedExecutable: "/else/GGMWebStart.exe",
+                                  installPath: "", version: "", status: "valid", source: "system")
+check(manager.review(moved) == .rebuild, "Games Manager installed elsewhere needs a rebuild")
 try FileManager.default.moveItem(at: cyder, to: tmp.appendingPathComponent("Moved.app"))
 check(manager.review(record) == .rebuild, "a moved Cyder needs a rebuild")
 
 try FileManager.default.removeItem(atPath: record.resolvedExecutable)
 let stale = manager.scan(prefix: bottle, launcher: launcher)!
-if case .failure(.invalidHandler) = manager.validateLaunch(prefix: bottle, launcher: launcher) {} else { check(false, "removed Games Manager must not launch") }
 check(manager.review(stale) == .removed && !FileManager.default.fileExists(atPath: manager.linkAppURL.path), "removing Games Manager removes the app")
 check(manager.review(record) == .offer, "a reinstall is offered again")
 

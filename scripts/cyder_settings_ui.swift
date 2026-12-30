@@ -327,7 +327,7 @@ private final class CyderSettingsSidebarView: NSStackView {
     }
 }
 
-final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate, NSTableViewDataSource, NSTableViewDelegate {
+final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate {
     var onImmediateSave: ((_ registrySetting: String) async -> Bool)?
     /// Live Wine `reg add` with draft env; return true only after registry apply succeeds.
     var onApplyWhileRunning: ((_ draftEnvironment: [String: String]) async -> Bool)?
@@ -412,10 +412,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     var onExportLastGameLog: (() -> Void)?
     var onInspectComponents: (() -> Void)?
     var onCleanDebugLogs: (() -> Void)?
-    var onScanURIHandlers: ((_ completion: @escaping (CyderURIHandlerRecord?, Bool) -> Void) -> Void)?
-    var onEnableURIHandler: ((_ record: CyderURIHandlerRecord, _ completion: @escaping (Bool) -> Void) -> Void)?
-    var onDisableURIHandler: (() -> Bool)?
-    var onIsLinkAppDefault: (() -> Bool)?
     var onSaveStarted: (() -> Void)?
     var onSaveFailed: (() -> Void)?
     var onClose: (() -> Void)?
@@ -494,16 +490,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
     private var gptkSection: NSView?
     /// Keeps a section's footer out of the layout while all of its notes are hidden.
     private var footerObservations: [NSKeyValueObservation] = []
-    private var uriHandlerScanGeneration = 0
-    private struct CyderURIHandlerRow {
-        let record: CyderURIHandlerRecord
-        var isLinkAppDefault: Bool
-    }
-    private var uriHandlerRows: [CyderURIHandlerRow] = []
-    private let uriHandlerTable = NSTableView()
-    private let uriHandlerStatusLabel = NSTextField(labelWithString: "開啟偏好設定時會在背景掃描 shared bottle。")
-    private let uriHandlerProgress = NSProgressIndicator()
-    private let uriHandlerRescanButton = NSButton()
 
     // Keep the production zero-argument entry explicit. Otherwise overload
     // resolution can select NSWindowController's inherited empty initializer
@@ -636,7 +622,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
             ("字體", "f.cursive", .systemIndigo, makeFontsTab),
             ("圖形", "cpu", .systemOrange, makeGraphicsTab),
             ("進階", "wrench.and.screwdriver.fill", .systemBrown, makeAdvancedTab),
-            ("URI 協定", "link", .systemTeal, makeURIHandlerTab),
             ("除錯", "ladybug.fill", .systemGreen, makeDiagnosticsTab),
         ]
         for (title, symbol, color, make) in made {
@@ -939,192 +924,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
         ])
     }
 
-    @available(macOS 11.0, *)
-    private func makeURIHandlerTab() -> CyderSettingsPage {
-        uriHandlerStatusLabel.font = CyderDesign.Font.caption
-        uriHandlerStatusLabel.textColor = .secondaryLabelColor
-
-        uriHandlerProgress.style = .spinning
-        uriHandlerProgress.controlSize = .small
-        uriHandlerProgress.isDisplayedWhenStopped = false
-        uriHandlerProgress.isHidden = true
-
-        uriHandlerRescanButton.title = "重新掃描"
-        uriHandlerRescanButton.bezelStyle = .rounded
-        uriHandlerRescanButton.target = self
-        uriHandlerRescanButton.action = #selector(rescanURIHandlers)
-
-        uriHandlerTable.headerView = NSTableHeaderView()
-        uriHandlerTable.delegate = self
-        uriHandlerTable.dataSource = self
-        uriHandlerTable.rowHeight = 22
-        uriHandlerTable.usesAlternatingRowBackgroundColors = true
-        uriHandlerTable.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        uriHandlerTable.translatesAutoresizingMaskIntoConstraints = false
-
-        for (id, title, width) in [
-            ("enabled", "啟用", 44),
-            ("uri", "URI", 110),
-            ("exe", "EXE", 120),
-            ("command", "命令", 180),
-            ("version", "版本", 70),
-        ] {
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(id))
-            column.title = title
-            column.width = CGFloat(width)
-            if id == "enabled" {
-                let cell = NSButtonCell()
-                cell.title = ""
-                cell.setButtonType(.switch)
-                column.dataCell = cell
-            }
-            uriHandlerTable.addTableColumn(column)
-        }
-
-        let tableScroll = NSScrollView()
-        tableScroll.hasVerticalScroller = true
-        tableScroll.autohidesScrollers = true
-        tableScroll.documentView = uriHandlerTable
-        tableScroll.translatesAutoresizingMaskIntoConstraints = false
-
-        let loadingRow = NSStackView(views: [uriHandlerProgress, uriHandlerStatusLabel])
-        loadingRow.orientation = .horizontal
-        loadingRow.spacing = 8
-        loadingRow.alignment = .centerY
-
-        tableScroll.borderType = .noBorder
-        tableScroll.drawsBackground = false
-        tableScroll.setContentHuggingPriority(.init(1), for: .horizontal)
-        loadingRow.setContentHuggingPriority(.init(1), for: .horizontal)
-        let statusRow = CyderSettingsRowView(rowViews: [loadingRow, uriHandlerRescanButton])
-        let tableRow = CyderSettingsRowView(rowViews: [tableScroll], verticalInset: 6)
-        tableRow.edgeInsets.left = 6; tableRow.edgeInsets.right = 6
-        tableScroll.heightAnchor.constraint(equalToConstant: 120).isActive = true
-        return page([
-            section("gamaniagames://", [statusRow, tableRow], footer: [
-                note("啟用後，Cyder 會在「應用程式／Cyder」建立「gamania Games Manager」，由它開啟網頁上的 gamaniagames:// 連結；取消啟用會移除它。Cyder 本身不會登記這種連結。"),
-            ]),
-        ])
-    }
-
-    @available(macOS 11.0, *)
-    @objc private func rescanURIHandlers() {
-        guard !environmentBusy else { return }
-        beginURIHandlerScan()
-    }
-
-    @available(macOS 11.0, *)
-    private func beginURIHandlerScan() {
-        guard !environmentBusy else { return }
-        guard onScanURIHandlers != nil else {
-            uriHandlerStatusLabel.stringValue = "Cyder 無法掃描 URI handler。"
-            uriHandlerRows = []
-            uriHandlerTable.reloadData()
-            return
-        }
-        uriHandlerScanGeneration += 1
-        let generation = uriHandlerScanGeneration
-        uriHandlerProgress.isHidden = false
-        uriHandlerProgress.startAnimation(nil)
-        uriHandlerStatusLabel.stringValue = "掃描中…"
-        uriHandlerTable.isEnabled = false
-        uriHandlerRescanButton.isEnabled = false
-
-        onScanURIHandlers? { [weak self] record, isLinkAppDefault in
-            guard let self, generation == self.uriHandlerScanGeneration else { return }
-            self.applyURIHandlerScanResult(record: record, isLinkAppDefault: isLinkAppDefault)
-        }
-    }
-
-    @available(macOS 11.0, *)
-    private func applyURIHandlerScanResult(record: CyderURIHandlerRecord?, isLinkAppDefault: Bool) {
-        uriHandlerProgress.stopAnimation(nil)
-        uriHandlerProgress.isHidden = true
-        uriHandlerTable.isEnabled = !environmentBusy
-        uriHandlerRescanButton.isEnabled = !environmentBusy
-
-        if let record, record.status != "missing" {
-            uriHandlerRows = [CyderURIHandlerRow(record: record, isLinkAppDefault: isLinkAppDefault)]
-            uriHandlerStatusLabel.stringValue = record.isValid
-                ? "共 1 個 URI handler"
-                : "gamaniagames:// 註冊無效（\(record.status)）"
-        } else {
-            uriHandlerRows = []
-            uriHandlerStatusLabel.stringValue = "尚未偵測到 gamaniagames://；請先在 shared bottle 安裝 gamania Games Manager。"
-        }
-        uriHandlerTable.reloadData()
-    }
-
-    @available(macOS 11.0, *)
-    func refreshURIHandlerCheckboxState() {
-        let isDefault = onIsLinkAppDefault?() ?? false
-        guard !uriHandlerRows.isEmpty else { return }
-        uriHandlerRows[0].isLinkAppDefault = isDefault
-        uriHandlerTable.reloadData()
-    }
-
-    @available(macOS 11.0, *)
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        uriHandlerRows.count
-    }
-
-    @available(macOS 11.0, *)
-    func tableView(_ tableView: NSTableView, objectValueFor tableColumn: NSTableColumn?, row: Int) -> Any? {
-        guard row < uriHandlerRows.count, let id = tableColumn?.identifier.rawValue else { return nil }
-        let item = uriHandlerRows[row]
-        switch id {
-        case "uri":
-            return "\(item.record.scheme)://"
-        case "exe":
-            return item.record.executableName
-        case "command":
-            return item.record.windowsCommand
-        case "version":
-            return item.record.version.isEmpty ? "—" : item.record.version
-        case "enabled":
-            return item.isLinkAppDefault
-        default:
-            return nil
-        }
-    }
-
-    @available(macOS 11.0, *)
-    func tableView(_ tableView: NSTableView, setObjectValue object: Any?, for tableColumn: NSTableColumn?, row: Int) {
-        guard !environmentBusy, tableColumn?.identifier.rawValue == "enabled",
-              row < uriHandlerRows.count,
-              let wantsEnabled = object as? Bool else { return }
-        let record = uriHandlerRows[row].record
-        if wantsEnabled {
-            guard record.isValid else {
-                refreshURIHandlerCheckboxState()
-                return
-            }
-            uriHandlerTable.isEnabled = false
-            onEnableURIHandler?(record) { [weak self] _ in
-                guard let self else { return }
-                self.uriHandlerTable.isEnabled = !self.environmentBusy
-                self.refreshURIHandlerCheckboxState()
-            }
-            return
-        } else {
-            _ = onDisableURIHandler?()
-        }
-        refreshURIHandlerCheckboxState()
-    }
-
-    @available(macOS 11.0, *)
-    func tableView(_ tableView: NSTableView, shouldEdit tableColumn: NSTableColumn?, row: Int) -> Bool {
-        guard !environmentBusy, tableColumn?.identifier.rawValue == "enabled", row < uriHandlerRows.count else { return false }
-        let item = uriHandlerRows[row]
-        return item.record.isValid || item.isLinkAppDefault
-    }
-
-    @available(macOS 11.0, *)
-    func tableView(_ tableView: NSTableView, toolTipFor cell: NSCell, rect: NSRectPointer, tableColumn: NSTableColumn?, row: Int, mouseLocation: NSPoint) -> String {
-        guard row < uriHandlerRows.count, tableColumn?.identifier.rawValue == "command" else { return "" }
-        return uriHandlerRows[row].record.windowsCommand
-    }
-
     private func makeDiagnosticsTab() -> CyderSettingsPage {
         wineDiagnostics.addItems(withTitles: ["安靜（預設）", "只記錄錯誤", "等待與凍結追蹤", "完整堆疊追蹤"])
         wineDiagnostics.target = self
@@ -1389,9 +1188,6 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate,
 
     func prepareForDisplay() {
         reload()
-        if #available(macOS 11.0, *) {
-            beginURIHandlerScan()
-        }
     }
 
     private func refreshRunningChrome(persistPendingWhenIdle: Bool = false) {

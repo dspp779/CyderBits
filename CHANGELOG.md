@@ -7,8 +7,12 @@ release notes in [`docs/releases/`](docs/releases/); the engine column refers to
 
 ## [Unreleased]
 
+### Removed
+- The URI 協定 page in settings, with its「註冊無效」message (#50). To turn the link on later, choose
+  加入 macOS 應用程式 for Games Manager in the library; to turn it off, delete the created app.
+
 ### Changed
-- Cyder.app no longer declares `gamaniagames://`. When gamania Games Manager is installed in Cyder,
+- Cyder.app no longer declares or handles `gamaniagames://`. When gamania Games Manager is installed in Cyder,
   Cyder offers to create a "gamania Games Manager" app in `~/Applications/Cyder` that opens those
   links. The app is removed when Games Manager is. Players who used the link in an earlier version
   are asked once after updating (#62).

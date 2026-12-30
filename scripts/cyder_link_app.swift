@@ -6,8 +6,10 @@
 // never see; that is why this one is native. It is built on its own by
 // create-cyder-app.sh and must stay out of SWIFT_SOURCES (it has its own main).
 //
-// It forwards the link to the Cyder.app named in its Info.plist and quits.
-// A link carries login data: never log it and never put it in an argv.
+// Cyder itself handles no link. This app opens the registered Windows program
+// with the Cyder.app named in its Info.plist, passes the link unchanged as the
+// program's argument (like `open -n -a Cyder.app game.exe --args …`) and quits.
+// A link carries login data: never log it.
 import Cocoa
 
 final class CyderLinkAppDelegate: NSObject, NSApplicationDelegate {
@@ -25,7 +27,9 @@ final class CyderLinkAppDelegate: NSObject, NSApplicationDelegate {
         receivedLink = true
         let links = urls.filter { schemes.contains($0.scheme?.lowercased() ?? "") }
         guard !links.isEmpty else { quitIfDone(); return }
-        handOff(links, newInstance: false)
+        guard let program = existing("CyderLinkExecutable") else { return }
+        // absoluteString keeps the percent-encoding the program expects in %1.
+        for link in links { handOff([program], arguments: [link.absoluteString]) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -38,19 +42,20 @@ final class CyderLinkAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openProgram() {
-        guard let program = info["CyderProgramPath"] as? String, !program.isEmpty else {
-            // Created from the registration alone: the program to open is not known.
-            handOff([], newInstance: false)
-            return
-        }
-        guard FileManager.default.fileExists(atPath: program) else {
-            fail("找不到 \(name)", "程式檔案已不存在：\n\(program)\n\n請在 Cyder 重新安裝後，再到遊戲庫選擇「更新 macOS 應用程式」。")
-            return
-        }
-        handOff([URL(fileURLWithPath: program)], newInstance: true)
+        // Created from the registration alone: the program to open is not known.
+        guard info["CyderProgramPath"] as? String ?? "" != "" else { handOff([]); return }
+        guard let program = existing("CyderProgramPath") else { return }
+        handOff([program])
     }
 
-    private func handOff(_ urls: [URL], newInstance: Bool) {
+    private func existing(_ key: String) -> URL? {
+        let path = info[key] as? String ?? ""
+        if !path.isEmpty, FileManager.default.fileExists(atPath: path) { return URL(fileURLWithPath: path) }
+        fail("找不到 \(name)", "程式檔案已不存在，可能已移除或搬移：\n\(path)\n\n請用 Cyder 重新安裝，並開啟一次 Cyder 遊戲庫，再從網頁啟動。")
+        return nil
+    }
+
+    private func handOff(_ files: [URL], arguments: [String] = []) {
         let path = info["CyderAppPath"] as? String ?? ""
         guard !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
             fail("找不到 Cyder", "Cyder.app 已不存在或已搬移：\n\(path)\n\n請開啟目前的 Cyder，再從網頁重新啟動遊戲。")
@@ -58,7 +63,9 @@ final class CyderLinkAppDelegate: NSObject, NSApplicationDelegate {
         }
         let cyder = URL(fileURLWithPath: path, isDirectory: true)
         let configuration = NSWorkspace.OpenConfiguration()
-        configuration.createsNewApplicationInstance = newInstance
+        // Arguments reach only a new process; it forwards them to a running Cyder.
+        configuration.createsNewApplicationInstance = !files.isEmpty
+        configuration.arguments = arguments
         pending += 1
         let done: (NSRunningApplication?, Error?) -> Void = { _, error in
             DispatchQueue.main.async { [self] in
@@ -66,10 +73,10 @@ final class CyderLinkAppDelegate: NSObject, NSApplicationDelegate {
                 if let error { fail("無法開啟 Cyder", error.localizedDescription) } else { quitIfDone() }
             }
         }
-        if urls.isEmpty {
+        if files.isEmpty {
             NSWorkspace.shared.openApplication(at: cyder, configuration: configuration, completionHandler: done)
         } else {
-            NSWorkspace.shared.open(urls, withApplicationAt: cyder, configuration: configuration, completionHandler: done)
+            NSWorkspace.shared.open(files, withApplicationAt: cyder, configuration: configuration, completionHandler: done)
         }
     }
 

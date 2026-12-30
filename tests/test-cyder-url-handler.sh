@@ -23,38 +23,16 @@ assert_contains "$URI_SWIFT" 'URL(string: "\(Self.scheme)://")' \
   "default-handler probe must use a hierarchical URL, not scheme-only gamaniagames:"
 assert_not_contains "$URI_SWIFT" 'LSCopyDefaultHandlerForURLScheme' \
   "swift must not use deprecated LSCopyDefaultHandlerForURLScheme"
-assert_contains "$URI_SWIFT" 'absoluteString' "design requires preserving uri absoluteString"
-assert_contains "$APP" 'application(_ application: NSApplication, open urls' "app must handle url open events"
-assert_contains "$APP" 'enqueueOrLaunchURIs' "app must queue uri launches"
-assert_contains "$SETTINGS" 'prepareForDisplay' "settings must expose prepareForDisplay"
-assert_contains "$SETTINGS" 'beginURIHandlerScan()' \
-  "URI handlers must scan when preferences open and when the user rescans"
-assert_not_contains "$SETTINGS" 'func tabView(_ tabView: NSTabView, didSelect' \
-  "switching to the URI tab must not start a new registry scan"
-assert_contains "$APP" 'documentLaunchRequested = true' "uri launches must mark a document-style launch"
-assert_contains "$APP" 'if documentLaunchRequested || !pendingFiles.isEmpty {' "cold-start uri launches must skip settings environment check"
-assert_contains "$SETTINGS" 'URI 協定' "settings must include uri handler tab"
-assert_contains "$SETTINGS" '@objc private func rescanURIHandlers()' "settings must keep a manual URI rescan action"
-assert_contains "$SETTINGS" 'uriHandlerTable' "settings must list uri handlers in a table"
-assert_contains "$URI_SWIFT" 'scanAsync' "uri handler scan must support async settings refresh"
+assert_contains "$(cat "$ROOT/scripts/cyder_link_app.swift")" 'link.absoluteString' "the link must reach the program unchanged"
+# Cyder handles no link; only the generated app does.
+for word in launchURI pendingURLs isURI urlLaunchExpected; do
+  assert_not_contains "$APP" "$word" "Cyder must not handle links"
+done
+assert_not_contains "$SETTINGS" 'URI' "settings has no link page"
 assert_contains "$BUILD" 'cyder_uri_handler.swift' "app build must compile uri handler module"
 
 assert_contains "$(cat "$ROOT/scripts/cyder_status_item.swift")" 'onSessionEnded?(session.prefix)' \
   "a finished session must trigger the Games Manager check (the hook was once left uncalled)"
-
-# A link that starts Cyder is accepted asynchronously. Until the request comes
-# back nothing is queued, so the idle check (onLifecycleIdle) quit Cyder without
-# a word unless the launch was already marked as started.
-python3 - "$ROOT/scripts/cyder_app_main.swift" <<'PY'
-import re, sys
-source = open(sys.argv[1]).read()
-match = re.search(r"    private func enqueueOrLaunchURIs\(.*?\n    }\n", source, re.S)
-if not match:
-    raise SystemExit("FAIL: enqueueOrLaunchURIs not found")
-body = match.group(0)
-if "presentExternalLaunchStarting()" not in body[:body.index("instanceCoordinator.submit(")]:
-    raise SystemExit("FAIL: a link must be marked as starting before it is submitted, or the idle check quits Cyder")
-PY
 
 output="$(bash "$ROOT/scripts/cyder_launcher.sh" --scan-uri-handlers "$FIXTURE" 2>/dev/null)"
 assert_contains "$output" '"status":"valid"' "fixture must scan as valid"
