@@ -23,7 +23,7 @@
 - [x] F5、F6：已合併並在測試版確認（[#44](https://github.com/dspp779/CyderBits/pull/44)、[#45](https://github.com/dspp779/CyderBits/pull/45)）
 - [x] F7：已合併（[#51](https://github.com/dspp779/CyderBits/pull/51)），有自動測試；2026-12-21 已在測試版畫面上確認
 - [x] F1–F4：完成（2026-12-27 維護者決定）。不逐版測 macOS 12–15 與 Intel Mac，**這些環境沒有測過**；改以讀程式碼確認按鈕不依賴系統預設樣式（[#37](https://github.com/dspp779/CyderBits/pull/37) 的問題），`test-cyder-button-bezel` 通過（20 個按鈕）
-- [ ] G1／[#62](https://github.com/dspp779/CyderBits/issues/62)：`gamaniagames://` 改由「加入 macOS 應用程式」產生的 App 宣告，Cyder.app 不再固定宣告
+- [x] G1／[#62](https://github.com/dspp779/CyderBits/issues/62)：`gamaniagames://` 改由「加入 macOS 應用程式」產生的 App 宣告，Cyder.app 不再固定宣告
 - [ ] 發布：release note 只寫已驗收的項目
 
 ## 範圍（候選）
