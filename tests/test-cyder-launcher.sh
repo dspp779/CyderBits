@@ -23,6 +23,26 @@ cache_scope="$(CYDER_MAPLESTORY_READAHEAD=1 CYDER_MAPLESTORY_FILE_CACHE_PREFEREN
   'source "$1/scripts/cyder-common.sh"; cyder_apply_maplestory_wz_cache "$2"; printf "%s|%s\\n" "$CYDER_MAPLESTORY_FILE_CACHE" "$CYDER_MAPLESTORY_READAHEAD"' \
   _ "$ROOT" "$TMP/MapleStory.exe")"
 assert_eq "$cache_scope" "0|0" "turning the WZ read optimization off must turn off both engine switches"
+prefetch_scope() { # WZ_PREFERENCE PREFETCH_PREFERENCE EXE : the lazy position and prefetch switches
+  CYDER_SUPPORT="$TMP/prefetch support" CYDER_MAPLESTORY_PREFETCH=/stale \
+    CYDER_MAPLESTORY_FILE_CACHE_PREFERENCE="$1" CYDER_MAPLESTORY_PREFETCH_PREFERENCE="$2" bash -c \
+    'source "$1/scripts/cyder-common.sh"; cyder_apply_maplestory_wz_cache "$2"; printf "%s|%s\n" "$CYDER_MAPLESTORY_LAZY_POSITION" "${CYDER_MAPLESTORY_PREFETCH-unset}"' \
+    _ "$ROOT" "$TMP/$3"
+}
+assert_eq "$(prefetch_scope 1 1 MapleStory.exe)" "1|$TMP/prefetch support/maplestory-wz-prefetch.list" \
+  "the first-hit prefetch should keep its list in the support folder"
+assert_eq "$(prefetch_scope 1 "" MapleStory.exe)" "1|unset" "the WZ read optimization should not turn the prefetch on"
+assert_eq "$(prefetch_scope 0 1 MapleStory.exe)" "0|unset" "the prefetch needs the WZ read optimization"
+assert_eq "$(prefetch_scope 1 1 other-game.exe)" "0|unset" "other games must not get lazy positions or prefetch"
+for saved in '{}:0' '{"maplestoryWZPrefetch":true}:1' '{"maplestoryWZPrefetch":false}:0'; do
+  mkdir -p "$TMP/prefetch-support"; printf '%s\n' "${saved%:*}" >"$TMP/prefetch-support/settings.json"
+  assert_eq "$(CYDER_SUPPORT="$TMP/prefetch-support" bash -c 'source "$1/scripts/cyder-common.sh"; cyder_init_paths "$1"
+    cyder_load_saved_settings; printf %s "$CYDER_MAPLESTORY_PREFETCH_PREFERENCE"' _ "$ROOT")" "${saved##*:}" \
+    "saved prefetch preference ${saved%:*}"
+done
+for key in CYDER_MAPLESTORY_LAZY_POSITION CYDER_MAPLESTORY_PREFETCH; do
+  assert_contains "$(<"$ROOT/scripts/cyder-common.sh")" "|$key" "per-game environments must not override $key"
+done
 mkdir -p "$TMP/cache-support"
 printf '{"graphicsBackend":"default","maplestoryWZCache":false}\n' >"$TMP/cache-support/settings.json"
 cache_scope="$(CYDER_SUPPORT="$TMP/cache-support" bash -c \

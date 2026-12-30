@@ -44,6 +44,12 @@ gaps="$(python3 -I "$PY" gaps "$TMP/presents.xml" 100 "$t0" 1)"
 assert_contains "$gaps" "presents=5 " "only the game's presents are counted"
 assert_contains "$gaps" "gap 1000 ms from 1794555201.325" "the stall is the longest gap"
 
+slow="$(python3 -I "$PY" slow "$TMP/presents.xml" 100 "$t0" 1794555201.293 1794555202.493)"
+assert_contains "$slow" "longest=1000 ms below_30fps_total=1000 ms" "normal frames do not count as slow time"
+assert_contains "$slow" "gap 1000 ms at +0.032" "slow gaps are listed from the start of the window"
+slow="$(python3 -I "$PY" slow "$TMP/presents.xml" 100 "$t0" 1794555201.293 1794555201.320)"
+assert_contains "$slow" "below_30fps_total=0 ms" "a stall after the window is not counted"
+
 bins="$(python3 -I "$PY" bins "$TMP/presents.xml" 100 "$t0" 1794555201.293 1794555202.493)"
 assert_eq "$bins" "1794555201.3:3 1794555201.5:0 1794555201.7:0 1794555201.9:0 1794555202.1:0 1794555202.3:2" "presents per 200 ms"
 

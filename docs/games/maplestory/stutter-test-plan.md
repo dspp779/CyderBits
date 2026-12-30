@@ -498,6 +498,25 @@ Run 9 (discarded): the engine copy fell back to wined3d because its
 engine needs those links made absolute before testing; check the
 `graphics backend=` line in the launch log.
 
+### December 2026 runs (D0 and the fixes)
+
+Results are in [stutter-status-and-direction.md](stutter-status-and-direction.md).
+What differs from the runs above:
+
+- The read set moved with the game version: `Sound/Sound_031.wz` (4,111 windows),
+  `Etc/_Canvas/_Canvas_009.wz` (765) and `Etc/Etc_000.wz` (612), about 46 MB. The
+  list in `first-hit-readset-2026-11.tsv` is for the November version.
+- One press when a monster is in range, so skill loading and the hit fall in one
+  window. The hit gives two gaps, at about 0.07 s and 0.65 s after the key.
+- Files were evicted one by one with `msync(MS_INVALIDATE)` before each launch and
+  checked with `mincore`; no `purge`.
+- Discarded: 6 runs where the swing missed, 1 where the character had no mana left
+  (the key does nothing; check MP first), and 1 DXVK/optimization-off run (1148 ms)
+  where an iOS simulator from other work loaded the Mac: entering the map took 229 s
+  instead of ~100 s. Check `uptime` and `ps -Aro %cpu,comm` before each run.
+- In DXVK/optimization-off run 3 the game ignored the first key press, so its number
+  (770 ms) is from the second press, which was the first real hit.
+
 ## Proposed fixes (ranked)
 
 1. **Engine: Windows-style read-ahead in `NtReadFile` (better, general fix).**

@@ -458,6 +458,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
     private var prefixApplyPending = false
     private let wineDiagnostics = NSPopUpButton()
     private let maplestoryWZCache = NSSwitch()
+    private let maplestoryWZPrefetch = NSSwitch()
     private let diagnosticsWarning = NSTextField(wrappingLabelWithString: "")
     private let executableList = NSPopUpButton()
     private let executableRecommendation = NSPopUpButton()
@@ -899,6 +900,8 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
     private func makeAdvancedTab() -> CyderSettingsPage {
         maplestoryWZCache.target = self
         maplestoryWZCache.action = #selector(maplestoryWZCacheChanged)
+        maplestoryWZPrefetch.target = self
+        maplestoryWZPrefetch.action = #selector(maplestoryWZCacheChanged)
         stopAllWineButton.title = "全部關閉…"
         stopAllWineButton.bezelStyle = .rounded
         stopAllWineButton.target = self
@@ -919,7 +922,9 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
             ]),
             section("MapleStory", [
                 row("MapleStory WZ 檔案讀取最佳化", maplestoryWZCache,
-                    detail: note("快取並預先讀取 MapleStory 的唯讀 WZ 資料，減少首次施放技能、進入地圖時的卡頓；如遇到異常請關閉")),
+                    detail: note("快取並預先讀取 MapleStory 的唯讀 WZ 資料，減少登入後第一次打中怪物時的卡頓；如遇到異常請關閉。提示：進入地圖後先打一隻怪，剩下的停頓就不會發生在打王或組隊時")),
+                row("預先讀取第一次打怪的資料", maplestoryWZPrefetch,
+                    detail: note("實驗功能，需開啟上方的最佳化。記住上次第一次打中怪物時讀取的資料，下次進入地圖後先在背景讀好；遊戲更新後的第一次不會生效")),
             ]),
         ])
     }
@@ -1174,6 +1179,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
         case .unwind: wineDiagnostics.selectItem(at: 3)
         }
         maplestoryWZCache.state = value.maplestoryWZCache ? .on : .off
+        maplestoryWZPrefetch.state = value.maplestoryWZPrefetch ? .on : .off
         diagnosticsWarning.isHidden = value.wineDiagnostics == .quiet
         refreshGraphicsControls()
         profileDrafts = value.perProfile
@@ -1663,6 +1669,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
         }
         draft.wineLocale = CyderWineLocale(menuIndex: wineLocale.indexOfSelectedItem)
         draft.maplestoryWZCache = maplestoryWZCache.state == .on
+        draft.maplestoryWZPrefetch = maplestoryWZPrefetch.state == .on
         for profileID in deletedProfiles {
             draft.perProfile.removeValue(forKey: profileID)
         }
@@ -2249,6 +2256,7 @@ final class CyderSettingsWindowController: NSWindowController, NSWindowDelegate 
         dxvkHudFrametimes.state = value.dxvkHudFrametimes ? .on : .off
         wineDiagnostics.selectItem(at: 0)
         maplestoryWZCache.state = value.maplestoryWZCache ? .on : .off
+        maplestoryWZPrefetch.state = value.maplestoryWZPrefetch ? .on : .off
         diagnosticsWarning.isHidden = true
         refreshGraphicsControls()
         saveImmediately(registrySetting: "all")

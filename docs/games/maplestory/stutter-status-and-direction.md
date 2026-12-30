@@ -1,9 +1,103 @@
 # MapleStory stutter: status after 0.15.0 and direction for 0.16.0
 
-Date: 2026-11-22. Issues: [#22](https://github.com/dspp779/CyderBits/issues/22)
+Date: 2026-11-22, first-hit part updated 2026-12-28. Issues: [#22](https://github.com/dspp779/CyderBits/issues/22)
 (the three symptoms), [#25](https://github.com/dspp779/CyderBits/issues/25)
 (the first-hit read study). Measurements and methods:
 [stutter-test-plan.md](stutter-test-plan.md).
+
+## Update 2026-12-28: D0 measured, first-hit reads solved
+
+D0 is done and answers its question: **0.15.0's read-ahead helps every backend,
+DXMT included, and reads were still the larger part of what was left.** So D1 and
+D2 were built (engine branch `claude/wz-lazy-position`, app branch
+`claude/maplestory-first-hit`; not released).
+
+Total time in gaps over 33.4 ms during the first hit, ms, one line per cell,
+every valid run listed (discarded ones are in the test plan), median in bold. Cold process, WZ files evicted before launch,
+hit confirmed on a screenshot (except the 770 ms run, see limits), normal exit each time (M4, 16 GB, one character,
+one map, skill `a`):
+
+| Backend | Optimization off | 0.15 behaviour (read-ahead) | New (D1 + D2) |
+|---|---|---|---|
+| DXMT | 612, 618, 604 → **612** | 362, 338, 357, 388, 365, 377 → **364** | 134, 110, 106, 154, 158, 99, 180 → **134** |
+| DXVK | 722, 712, 770 → **722** | 421, 422, 391, 421 → **421** | 550, 272, 234, 192, 196, 326, 309, 246 → **259** |
+| D3DMetal | 647, 715, 654 → **654** | 389, 378, 443, 457 → **416** | 213, 146, 151, 139, 153, 175 → **152** |
+
+Runs were added in the night of 2026-12-28, old and new builds in turn. The medians
+first published here were 110, 234 and 151 ms for the new build: DXMT and DXVK looked better than they are.
+The added runs hit monsters on the other side of the character (it logs in at another spot now),
+so compare them on their own: DXMT 377 -> 158, D3DMetal 457 (one run) -> 153, DXVK 421 (one run) -> 309.
+The spread of the new build is not missed prefetch: every hit read only 2.6-4.9 MB of new data.
+
+Longest single gap, median of the first runs: DXMT 347 → 198 → 110; DXVK 398 → 222 → 177;
+D3DMetal 366 → 215 → 151.
+
+**After standing in the map for about 140 s** (what players usually do), DXMT:
+
+| | Runs | Median | Longest gap, median |
+|---|---|---|---|
+| 0.15 behaviour | 526, 537, 475 | **526** | 372 |
+| D1 + D2, prefetch without locking | 342, 240 | - | 210, 195 |
+| D1 + D2, prefetch with locked pages (final) | 177, 186, 190 | **186** | 186 |
+
+D1 alone (DXMT, no idle): 275, 246, 284 → **275**.
+
+What the two changes do:
+
+- **D1, `CYDER_MAPLESTORY_LAZY_POSITION`** (under the existing WZ read
+  optimization setting, so on by default): the hit does about 200,000 `ReadFile`
+  calls of a few bytes; each cached one cost two host `lseek`s and a slot search.
+  0.79 → 0.24 µs per call.
+- **D2, `CYDER_MAPLESTORY_PREFETCH`** (own setting, **off by default**): the
+  engine, not an app helper, remembers the 8 KiB windows filled after loading and
+  reads only those in the background in the next session. The hit needs 46 MB from
+  three files; read-ahead reads 200-380 MB to get them. macOS dropped 109 of
+  4,111 windows within 140 s, enough to lose most of the gain, so the unread
+  windows are locked in memory (at most 128 MB) until the game has read them.
+
+The first swing of a session stalls for about 106 ms (median of nine, 76-147) even when it hits
+nothing, on every build tried. Whether one swing in the air removes the cost is not settled.
+
+Sustained play, DXMT, 13 minutes and about 130 attacks per run, slow frames in four recorded windows
+(187 s) after the first: 0.15 537 and 511 ms, D1 only 562 ms, D1 + D2 840 and 479 ms. No gap reached
+100 ms. No difference is shown: the gain is in the first hit. The list stayed at about 15,000 windows
+(118 MB of the 128 MB limit).
+
+What is left (about 100-180 ms on DXMT) is one gap at the start of the hit: about
+100 ms of extra user-mode CPU on the main thread. Perhaps half of it is Rosetta
+translating code for the first time (an estimate); the rest is code running. Whether that is game work
+that Windows also does is unknown. No remedy for it has been
+measured; the hint (D6) only moves it to a moment the player chooses.
+
+Limits:
+
+- "0.15 behaviour" is the test engine with the new switches off. One DXMT run with
+  the released engine gave 365 ms, in line with it; DXVK and D3DMetal were not
+  repeated with the released engine.
+- "New" is the final build, with page locking. Before locking the cells were 138 (DXMT),
+  208 (DXVK) and 220 (D3DMetal).
+- The idle case was measured on DXMT only.
+- The 550 ms DXVK run had a Flutter test run using several cores at the same time.
+- DXVK, optimization off, 770 ms: the game ignored the first key press, so this is the
+  second press, which has no screenshot. The median is 722 with or without it.
+- One Mac, one character, one map, one skill. No Intel Mac and no 8 GB Mac.
+- The first session after a game update has to learn again: it gets D1 only.
+- Sustained play was checked for 13 minutes on DXMT, not for hours. An earlier 100 s
+  check of the final build: longest gap 66 ms, 656 ms in gaps over 33.4 ms in total, with a screenshot after
+  every attack and three potions; the build without locking gave 68 ms and 223 ms
+  without the screenshots. Both leave out the recorder's own stall at the start.
+  Afterwards the three files the hit reads were no longer locked, and the game quit
+  normally.
+
+Known limitation: the first time the character's "attack nullified" skill triggers in a session
+(an aura circles the character), the game still stalls for about half a second. Measured on DXMT
+with D1 + D2 on 2026-12-28: frame gaps of 481 and 537 ms in two sessions, and a 434 ms busy loop
+in a third (frames not recorded). Later triggers in the same session did not stall. Neither change
+can help: about 90% of the samples in the second and third session are in one loop inside
+`MapleStory.exe` (4.0 instructions per cycle in the third), not in file reads. Whether Windows
+stalls there too has not been tested.
+
+The rest of this page is the analysis of 2026-11-22 that led here.
 
 ## Summary
 
@@ -161,8 +255,9 @@ Measured, not promised as a percentage:
 
 ## Open questions
 
-- Does read-ahead shorten the freeze on DXMT, the default backend? (D0)
+- ~~Does read-ahead shorten the freeze on DXMT, the default backend? (D0)~~ Yes:
+  612 → 364 ms.
 - Is the DXVK state cache read back on the next launch on the Intel Mac, and
   does it matter for walking? (D4)
 - Do other characters, classes and maps read the same 43 MB? (D2, D5)
-- What does prefetch do to memory pressure on 8 GB Macs? (D2)
+- What does prefetch (up to 128 MB locked) do to memory pressure on 8 GB Macs? (D2)

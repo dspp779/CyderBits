@@ -129,6 +129,12 @@ user's go-ahead: it is a system setting.
    closed right after each launch**: while it is open every extension call
    times out (a JS alert blocks the extension), and the next launch fails.
    Escape from the extension does not close it; ask the user to press 取消.
+   To avoid it, replace `alert` in the page and its frames **before** pressing
+   開始遊戲 (after the account dialog is open):
+   `(function f(w){try{w.alert=()=>{};for(let i=0;i<w.frames.length;i++)f(w.frames[i])}catch(e){}})(window)`.
+   This worked for every launch of the 2026-12-27 session.
+8. The order of the accounts in the dialog changes between launches. Read the
+   name on the row before each click; never reuse an old position.
 
 **Check the result**
 
@@ -191,7 +197,8 @@ screencapture -x -o -l <window_id> -t jpg shot.jpg && sips -Z 1366 shot.jpg --ou
   `gkey` for `command` while the first is holding.
 - `gkey` does not re-activate a game that is already in front: re-activating
   stalls MapleStory for about 200 ms.
-- No monsters nearby: wait for them to respawn, or change channel. Walking far
+- No monsters nearby: wait for them to respawn, or change channel (key `,`, pick
+  a channel, confirm). Walking far
   usually gets the character hurt.
 - Never spend, trade, chat, use the cash shop, or delete anything without the
   user's explicit permission.
@@ -204,7 +211,8 @@ screencapture -x -o -l <window_id> -t jpg shot.jpg && sips -Z 1366 shot.jpg --ou
 | Does the frame output stall, and for how long | Metal System Trace + Time Profiler with `xctrace-frames.py` (see "量測卡頓" in [macos-controls.md](../../../.agents/skills/wine-game-compat-testing/references/macos-controls.md)). Do not count ScreenCaptureKit frames: they keep arriving while the game is stopped. |
 | What the main thread does during a stall | The `threads` and `where` commands of `xctrace-frames.py` on the Time Profiler table. |
 | Whether disk reads cause it | `--io-trace`: `cache_fill` lines carry `t=` (CLOCK_MONOTONIC µs) and `dur_us=`. `<log>.mono` holds the offset to epoch seconds, the clock of `gkey`'s `down_at=`. |
-| Cold vs warm | A cold run needs `sudo purge` (user) and a fresh launch. The first hit warms the files, so only the first hit after a purge is cold. |
+| Cold vs warm | A cold run needs a fresh launch and cold files. `sudo purge` (user) drops everything; without a password, `mmap` a WZ file and `msync(MS_INVALIDATE)` it to drop just that file, and check with `mincore`. Do it only while the game is not running. |
+| What a hit reads | `mincore` snapshots of the WZ files just before and after the key, compared. No tracing in the game is needed. |
 
 Timing a first hit:
 
@@ -213,6 +221,20 @@ Timing a first hit:
 2. Cast `a` with `--hold 100 --send` and keep the `down_at=` value.
 3. A second cast about 3.5 s later gives the warm comparison in the same trace.
 4. Keep traces to 13–16 s; a longer one once hung while saving.
+
+Traps found in December 2026:
+
+- Check that the hit landed. A swing that misses gives a plausible but small gap
+  (100-127 ms). For the test character a hit shows a green level-difference
+  notice at the top of the window; look at a screenshot taken 1.6 s after the key.
+- Report `xctrace-frames.py slow` (longest gap **and** total time in gaps over
+  33.4 ms): the first hit is two gaps, about 0.07 s and 0.65 s after the key.
+- Also measure after standing in the map for 2-3 minutes. macOS drops cached
+  file pages by then, so a run that hits right after loading looks better than
+  what a player gets.
+- Recording does not start at once: take the last snapshot after the recorder
+  is attached, just before the key.
+- Do not compile or run test suites during a run.
 
 Do not run `sample` on the game while measuring: it freezes the game and the HUD.
 Change one thing per run (backend, engine patch, cache state) and keep the map,
@@ -246,6 +268,7 @@ flicker. Cyder sets that default on Intel Macs
   `新楓之谷：經典版` for the classic game).
   For 新楓之谷 the close button is at about (21, 14) and the dialog
   「是否退出遊戲？」 has **遊戲結束** at about (595, 445) in a 1366×800 window.
+  In a map the dialog is 「真的要結束嗎？」 instead, with **是** at about (629, 533).
 - After 遊戲結束, 新楓之谷 opens a blank Nexon page (`cem.nexon.com`) in a
   `CrossOver Web Browser` window (Wine's `iexplore.exe`), and the Wine session
   stays up until it is closed. Close it with its own close button too:

@@ -14,6 +14,9 @@
 #   --engine DIR       Wine engine root (default: Cyder's installed engine)
 #   --prefix DIR       WINEPREFIX (default: Cyder's shared bottle)
 #   --log FILE         Wine output (default: $TMPDIR/maplestory-<time>.log)
+#   --wz MODE          WZ read optimization: on (default, as Cyder), off,
+#                      prefetch (on plus the first-hit prefetch), or
+#                      readahead (cache and read-ahead only, as in 0.15)
 #   --io-trace         add the engine's WZ I/O trace (+cyderio, timing)
 #   --wait SECONDS     how long to wait for the game window (default 120)
 #   --dry-run          print the command with the secrets masked; start nothing
@@ -22,7 +25,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SUPPORT="$HOME/Library/Application Support/Cyder"
 game_dir="" backend=dxvk engine="${HOME}/.cyder/runtime/Engines/wine-x86_64"
-prefix="$SUPPORT/bottles/shared" log="" io_trace=0 wait_s=120 dry_run=0
+prefix="$SUPPORT/bottles/shared" log="" io_trace=0 wait_s=120 dry_run=0 wz=on
 
 die() { echo "maplestory-launch: $*" >&2; exit 2; }
 while [[ $# -gt 0 ]]; do
@@ -32,10 +35,11 @@ while [[ $# -gt 0 ]]; do
     --engine) engine="${2:?}"; shift ;;
     --prefix) prefix="${2:?}"; shift ;;
     --log) log="${2:?}"; shift ;;
+    --wz) wz="${2:?}"; shift ;;
     --io-trace) io_trace=1 ;;
     --wait) wait_s="${2:?}"; shift ;;
     --dry-run) dry_run=1 ;;
-    -h|--help) sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
@@ -50,9 +54,16 @@ done
 
 declare -a env_args=(
   "WINEPREFIX=$prefix"
-  "CYDER_MAPLESTORY_FILE_CACHE=1"     # what Cyder sets for MapleStory.exe
-  "CYDER_MAPLESTORY_READAHEAD=1"      # same setting (WZ read optimization)
 )
+# What Cyder sets for MapleStory.exe (one setting: WZ read optimization).
+case "$wz" in
+  on) env_args+=("CYDER_MAPLESTORY_FILE_CACHE=1" "CYDER_MAPLESTORY_READAHEAD=1" "CYDER_MAPLESTORY_LAZY_POSITION=1") ;;
+  prefetch) env_args+=("CYDER_MAPLESTORY_FILE_CACHE=1" "CYDER_MAPLESTORY_READAHEAD=1" "CYDER_MAPLESTORY_LAZY_POSITION=1"
+                       "CYDER_MAPLESTORY_PREFETCH=$SUPPORT/maplestory-wz-prefetch.list") ;;
+  readahead) env_args+=("CYDER_MAPLESTORY_FILE_CACHE=1" "CYDER_MAPLESTORY_READAHEAD=1" "CYDER_MAPLESTORY_LAZY_POSITION=0") ;;
+  off) env_args+=("CYDER_MAPLESTORY_FILE_CACHE=0" "CYDER_MAPLESTORY_READAHEAD=0" "CYDER_MAPLESTORY_LAZY_POSITION=0") ;;
+  *) die "--wz must be on, off, prefetch or readahead" ;;
+esac
 case "$backend" in
   dxvk|dxmt) env_args+=("CYDER_GRAPHICS_BACKEND=$backend" "CX_GRAPHICS_BACKEND=$backend") ;;
   d3dmetal)
